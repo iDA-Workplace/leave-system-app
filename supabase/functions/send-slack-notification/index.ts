@@ -2,8 +2,17 @@
 //
 //   new_request                 有人送出（或重送）假單 → 私訊目前這一關的簽核人
 //   approved                    假單最後一關核准     → 私訊申請人＋通知對象；
-//                                                     若假期涵蓋今天則另外公告到頻道
+//                                                     群組發「新增假期」公告（WFH：涵蓋今天才補發）
 //   rejected                    假單被拒絕           → 私訊申請人
+//   leave_announce_update       HR 修改或刪除假單之後 → 群組裡那則「新增假期」公告跟著改／收回
+//   leave_announce              Slack 上核准（slack-interactions）之後 → 發「新增假期」公告
+//
+// 新增假期公告（2026-11 使用者決定）：假單一核准（含 HR 代登記）就在群組（SLACK_LEAVE_CHANNEL）
+// 發一則「誰、哪天、請多久、職務代理人」，不用等到前一天、當天的請假名單。
+//   · 在家工作（WFH）不發；已經整個過去的假（例如 HR 事後補登）不發
+//   · 取代原本的「今日臨時請假」補發公告（同一張假單只會有一則）；WFH 的「今日在家工作」補發照舊
+//   · HR 改了日期、時間 → 改寫那則公告；HR 刪除假單、改成 WFH → 收回（刪除）那則公告
+//   · 公告在哪裡記在 leave_announcements（migration 20261130_leave_announcements.sql）
 //
 // 職務代理人（2026-11）：同仁送出的假單先由代理人確認。
 //   new_request  還在等代理人確認 → 私訊代理人（同意代理／不能代理按鈕，按鈕由 slack-interactions 處理）；
@@ -25,9 +34,9 @@
 import {
   adminClient, currentApprovers, notificationTargetRecipients, loadHolidays,
   leaveDetailLines, digestLine, taipeiNow, taipeiToday, DIGEST_HOUR,
-  LEAVE_SELECT, toRecipients, proxyDetailLines, type LeaveRow, type Recipient,
+  LEAVE_SELECT, toRecipients, proxyDetailLines, announceLine, type LeaveRow, type Recipient,
 } from '../_shared/leave.ts'
-import { dmManyLocalized, postToChannel, section, contextLine } from '../_shared/slack.ts'
+import { dmManyLocalized, postToChannel, updateMessage, deleteMessage, section, contextLine } from '../_shared/slack.ts'
 import { normalizeLang, t, type Lang } from '../_shared/i18n.ts'
 
 const CORS = {
@@ -57,6 +66,10 @@ Deno.serve(async (req) => {
     if (!request_id) return json({ error: '缺少 request_id' }, 400)
     await loadHolidays(db)   // 通知裡的「N 天」要扣國定假日
 
+    // 這兩種在讀假單之前處理：HR 刪除之後假單已經不在了，一樣要能收回公告
+    if (type === 'leave_announce_update') return json({ channel: await syncAnnouncement(db, request_id, 'update') })
+    if (type === 'leave_announce') return json({ channel: await syncAnnouncement(db, request_id, 'create') })
+
     const { data, error } = await db
       .from('leave_requests').select(LEAVE_SELECT).eq('id', request_id).single()
     if (error) return json({ error: `讀取假單失敗：${error.message}` }, 500)
@@ -69,7 +82,7 @@ Deno.serve(async (req) => {
       case 'proxy_decided': return json(await notifyProxyDecided(db, leave))
       case 'approved':    return json(await notifyApproved(db, leave))
       case 'rejected':    return json(await notifyRejected(db, leave))
-      case 'hr_registered': return json(await notifyHrRegistered(leave))
+      case 'hr_registered': return json(await notifyHrRegistered(db, leave))
       case 'leave_disputed': return json(await notifyDisputeToHr(db, leave))
       default:            return json({ error: `未知的通知類型：${type}` }, 400)
     }
@@ -166,12 +179,12 @@ async function notifyApprovers(db: ReturnType<typeof adminClient>, leave: LeaveR
  * 意義就是讓同事知道今天找不到誰。代登記的假單一建立就是 approved、不走
  * 簽核，所以不會經過 notifyApproved 那條路徑，得在這裡自己叫一次。
  */
-async function notifyHrRegistered(leave: LeaveRow) {
+async function notifyHrRegistered(db: ReturnType<typeof adminClient>, leave: LeaveRow) {
   const results: Record<string, unknown> = {}
 
   // 公告與私訊互相獨立：當事人沒填 Slack ID 不該讓公告也跟著不發 ——
   // 同事還是需要知道今天誰不在。
-  results.channel = await announceIfToday(leave)
+  results.channel = await announceApproved(db, leave)
 
   const slackId = leave.requester?.slack_user_id ?? ''
   if (!slackId) results.note = 'requester 沒有填 Slack User ID，Slack 通知未發送（有開 App 通知的話會收到推播）'
@@ -261,14 +274,78 @@ async function notifyApproved(db: ReturnType<typeof adminClient>, leave: LeaveRo
   // 不同的事（一則知會、一則有交辦動作），使用者要求兩則都留（2026-09 確認）。
   results.proxy = await notifyProxy(db, leave)
 
-  // 2) 當天臨時請假的補發公告
-  results.channel = await announceIfToday(leave)
+  // 2) 群組的「新增假期」公告（WFH 照舊只補發「今日在家工作」）
+  results.channel = await announceApproved(db, leave)
 
   return results
 }
 
+/** 核准（含 HR 代登記）之後的群組公告：請假 → 新增假期公告；在家工作 → 照舊，只在當天補發。 */
+async function announceApproved(db: ReturnType<typeof adminClient>, leave: LeaveRow): Promise<string> {
+  if (leave.leave_type?.is_wfh) return await announceIfToday(leave)
+  return await syncAnnouncement(db, leave.id, 'create')
+}
+
+function announcementContent(leave: LeaveRow, lang: Lang) {
+  const line = announceLine(leave, lang)
+  return {
+    text: t(lang, 'announce_text', { name: leave.requester?.full_name ?? '' }),
+    blocks: [section(t(lang, 'announce_heading', { line })), contextLine(t(lang, 'announce_note'))],
+  }
+}
+
 /**
- * 當天臨時請假的補發頻道公告。
+ * 讓群組裡那則「新增假期」公告跟假單現在的樣子一致。
+ *   create：還沒發過、而且該發 → 發（核准、HR 代登記、Slack 上核准）
+ *   update：只改寫或收回已經發過的；沒發過的不補發（例如這個功能上線前就核准的假單被 HR 修改）
+ * 該發＝已核准、不是 WFH；create 另外要求假期還沒整個過去。
+ * 不信任呼叫端，一律看資料庫；同一張假單重複呼叫不會重複發（先在 leave_announcements 占位）。
+ */
+async function syncAnnouncement(db: ReturnType<typeof adminClient>, requestId: string, mode: 'create' | 'update'): Promise<string> {
+  const channel = Deno.env.get('SLACK_LEAVE_CHANNEL')
+  if (!channel) return '未設定 SLACK_LEAVE_CHANNEL，略過頻道公告'
+
+  const { data: row } = await db.from('leave_announcements')
+    .select('request_id, channel, ts, content').eq('request_id', requestId).maybeSingle()
+  const { data } = await db.from('leave_requests').select(LEAVE_SELECT).eq('id', requestId).maybeSingle()
+  const leave = data as unknown as LeaveRow | null
+  const shown = !!leave && leave.status === 'approved' && !leave.leave_type?.is_wfh
+  const lang = channelLang()
+
+  if (!row) {
+    if (mode !== 'create' || !shown) return '不需要發'
+    if (leave!.end_date < taipeiToday()) return '假期已經過去，不發'
+    const { error: claimError } = await db.from('leave_announcements').insert({ request_id: requestId })
+    if (claimError) return '這張假單的公告已經在發了'
+    const { text, blocks } = announcementContent(leave!, lang)
+    try {
+      const res = await postToChannel(channel, text, blocks)
+      await db.from('leave_announcements')
+        .update({ channel: res.channel, ts: res.ts, content: JSON.stringify(blocks) }).eq('request_id', requestId)
+      return 'posted'
+    } catch (e) {
+      // 發失敗就把占位拿掉，下次（例如 HR 再存一次）還能再發
+      await db.from('leave_announcements').delete().eq('request_id', requestId)
+      throw e
+    }
+  }
+
+  if (!row.ts || !row.channel) return '這張假單的公告正在發送中'
+  if (!shown) {
+    await deleteMessage(row.channel, row.ts)
+    await db.from('leave_announcements').delete().eq('request_id', requestId)
+    return 'deleted'
+  }
+  const { text, blocks } = announcementContent(leave!, lang)
+  const content = JSON.stringify(blocks)
+  if (content === row.content) return 'unchanged'
+  await updateMessage(row.channel, row.ts, text, blocks)
+  await db.from('leave_announcements').update({ content }).eq('request_id', requestId)
+  return 'updated'
+}
+
+/**
+ * 當天臨時「在家工作」的補發頻道公告（2026-11 起請假改發「新增假期」公告，這裡只剩 WFH 會用到）。
  *
  * 每天 09:00 的彙整只看得到「當下已核准」的假單，所以下午才核准、而且假期
  * 就涵蓋今天的那種臨時假，早上那則公告一定漏掉 —— 這裡補一則。只在過了彙整
