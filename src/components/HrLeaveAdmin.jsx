@@ -10,6 +10,15 @@ import { remindMassageForLeave } from '../lib/massage'
 import AttachmentLink from './AttachmentLink'
 
 /**
+ * HR 修改／刪除假單之後：群組裡那則「新增假期」公告跟著改寫或收回（2026-11）。
+ * 要怎麼改由後台照資料庫現在的樣子決定；失敗也不影響這邊的操作。
+ */
+function syncLeaveAnnouncement(requestId) {
+  supabase.functions.invoke('send-slack-notification', { body: { type: 'leave_announce_update', request_id: requestId } })
+    .catch(() => {})
+}
+
+/**
  * HR 的假單管理：修改與刪除。
  *
  *
@@ -179,6 +188,8 @@ function HrLeaveAdmin({ hrUser }) {
     }
 
     // 通知失敗不該讓修改失敗 —— 資料已經改好了，那才是重點。
+    // 群組裡那則「新增假期」公告跟著改（改成 WFH 的會收回）。不等它，Slack 慢不該卡住畫面。
+    syncLeaveAnnouncement(editing.id)
     if (needsReconfirm) {
       await supabase.functions.invoke('send-slack-notification', {
         body: { type: 'hr_registered', request_id: editing.id },
@@ -204,6 +215,8 @@ function HrLeaveAdmin({ hrUser }) {
       setDeletingBusy(false)
       return
     }
+    // 刪掉的假單：群組裡那則「新增假期」公告收回
+    syncLeaveAnnouncement(deleting.id)
     setDeletingBusy(false)
     setDeleting(null)
     showToast(t('hradmin_deleted'))

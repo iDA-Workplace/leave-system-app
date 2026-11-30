@@ -246,6 +246,37 @@ function digestLine(l: LeaveRow, lang: Lang, { markFullDay = false } = {}): stri
   return `• ${name}　${type}　${timeLabel(l, lang)}`
 }
 
+/** 「1/12（一）」／「Mon 1/12」 */
+function dayLabel(date: string, lang: Lang): string {
+  const d = new Date(`${date.slice(0, 10)}T00:00:00Z`)
+  return t(lang, 'day_label', { m: d.getUTCMonth() + 1, d: d.getUTCDate(), w: t(lang, weekdayKey(d.getUTCDay())) })
+}
+
+/**
+ * 「新增假期」公告與每日名單「未來假期」用的一行（2026-11 使用者決定）：
+ * 誰、哪天（幾點）、請多久、職務代理人；不寫假別與事由。
+ *   • 王小明　1/12（一）　請假 1 天（職務代理人：陳小華）
+ *   • 王小明　12/1（二）～12/3（四）　請假 3 天（…）       多天＝扣掉週末與國定假日的上班日數
+ *   • 王小明　1/12（一）13:00-16:00　請假 3 小時（…）      未滿 8 小時用小時
+ */
+function announceLine(l: LeaveRow, lang: Lang): string {
+  const name = l.requester?.full_name ?? t(lang, 'unknown_person')
+  const proxy = l.proxy?.full_name ? t(lang, 'digest_proxy_suffix', { name: l.proxy.full_name }) : ''
+  let when: string
+  let duration: string
+  if (isMultiDay(l)) {
+    when = t(lang, 'announce_range', { from: dayLabel(l.start_date, lang), to: dayLabel(l.end_date, lang) })
+    duration = t(lang, 'days_unit', { n: countWorkdays(l.start_date, l.end_date) })
+  } else if (isFullDay(l) || !l.start_time || !l.end_time) {
+    when = dayLabel(l.start_date, lang)
+    duration = t(lang, 'days_unit', { n: 1 })
+  } else {
+    when = `${dayLabel(l.start_date, lang)}${lang === 'en' ? ' ' : ''}${hhmm(l.start_time)}-${hhmm(l.end_time)}`
+    duration = t(lang, 'hours_unit', { n: l.hours ?? 0 })
+  }
+  return t(lang, 'announce_line', { name, when, duration, proxy })
+}
+
 /**
  * 把今天請假的人分成全天／上午／下午三組。
  *
@@ -351,6 +382,21 @@ async function callSlack(method: string, payload: unknown): Promise<Record<strin
   const body = await res.json()
   if (!body.ok) throw new Error(`Slack ${method} 失敗：${body.error}`)
   return body
+}
+
+/** 改寫 bot 自己發過的訊息（新增假期公告：HR 改了假單內容）。 */
+function updateMessage(channel: string, ts: string, text: string, blocks?: unknown[]) {
+  return callSlack('chat.update', { channel, ts, text, blocks })
+}
+
+/** 收回 bot 自己發過的訊息（新增假期公告：假單被刪除）。訊息已經不在就當作成功。 */
+async function deleteMessage(channel: string, ts: string) {
+  try {
+    return await callSlack('chat.delete', { channel, ts })
+  } catch (e) {
+    if (String((e as Error).message).includes('message_not_found')) return { ok: true }
+    throw e
+  }
 }
 
 /** 發到頻道。channel 傳頻道 ID（C 開頭）。 */
@@ -539,11 +585,15 @@ const T = {
     digest_group_afternoon: '下午',
     digest_group_wfh: '在家工作',
     digest_group_leave: '請假',
-    long_heading: ':calendar: *長假預告*',
-    long_line: '• {name}　{type}　{range}（共 {n} 個上班日）',
-    long_footer: '3 個上班日以上的假，約在開始前兩個月預告一次。請提早安排交接；需要請示或報備的事，請在休假前處理。',
-    long_summary_text: '長假預告：{n} 位同仁近期將請長假',
-    long_summary_text_wfh: '長假預告：{n} 位同仁近期將長時間在家工作',
+    // 新增假期公告（核准當下）與每日名單的「未來假期」（2026-11）
+    day_label: '{m}/{d}（{w}）',
+    announce_range: '{from}～{to}',
+    announce_line: '• {name}　{when}　請假 {duration}{proxy}',
+    announce_text: '新增假期：{name}',
+    announce_heading: ':spiral_calendar_pad: *新增假期*\n{line}',
+    announce_note: '假單核准後自動發送。休假前一天下午與當天早上的請假名單會再提醒。',
+    future_label: '未來假期（{from}～{to} 月）',
+    future_empty: '• 目前沒有已核准的假期',
     hrreg_dm_text: 'HR 幫你登記了一筆請假，請確認',
     hrreg_dm_heading: ':memo: *HR 幫你登記了一筆請假*\n{detail}',
     hrreg_dm_note: '⚠️ 內容正確請按「確認」；有誤請按「提出修改異議」並說明。*{deadline} 前未提出異議，視同確認。*',
@@ -649,7 +699,9 @@ const T = {
     full_day_marker: '　All day',
     digest_proxy_suffix: ' (proxy: {name})',
     days_unit: '{n} days',
+    days_unit_one: '1 day',
     hours_unit: '{n} hrs',
+    hours_unit_one: '1 hr',
     multiday_range: '{range}',
 
     detail_requester: '*Employee:* {name}',
@@ -717,11 +769,14 @@ const T = {
     digest_group_afternoon: 'Afternoon',
     digest_group_wfh: 'Working from home',
     digest_group_leave: 'On leave',
-    long_heading: ':calendar: *Upcoming extended leave*',
-    long_line: '• {name}　{type}　{range} ({n} working days)',
-    long_footer: 'Leave of 3+ working days is announced once, about two months before it starts. Please plan handovers early, and raise anything that needs their sign-off before they go.',
-    long_summary_text: 'Upcoming extended leave: {n} colleague(s)',
-    long_summary_text_wfh: 'Upcoming extended WFH: {n} colleague(s)',
+    day_label: '{w} {m}/{d}',
+    announce_range: '{from} – {to}',
+    announce_line: '• {name}　{when}　off {duration}{proxy}',
+    announce_text: 'New leave: {name}',
+    announce_heading: ':spiral_calendar_pad: *New leave*\n{line}',
+    announce_note: 'Posted automatically when leave is approved. The daily leave lists will remind everyone again the afternoon before and that morning.',
+    future_label: 'Upcoming leave ({from}–{to})',
+    future_empty: '• No approved leave yet',
     hrreg_dm_text: 'HR filed a leave record for you — please confirm',
     hrreg_dm_heading: ':memo: *HR filed a leave record for you*\n{detail}',
     hrreg_dm_note: '⚠️ If this is correct, click “Confirm”. If not, click “Raise an objection” and explain. *If you raise no objection before {deadline}, this counts as confirmed.*',
@@ -934,10 +989,12 @@ function plain(s: string): string {
 //
 //   · 當天上午 9:00 —— 「今天有誰請假」（scope=today，預設）
 //   · 前一天下午 1:00 —— 「下個上班日有誰請假」的預告（scope=next）
-//   · 早上 9:00 —— 長假預告（scope=long，2026-11）：3 個上班日以上、已核准、還沒預告過、
-//     兩個月內開始的假，合併成一則發一次（太晚核准的就在核准後的下一個上班日補發）。
-//     沒有長假就不發。發過的假單記在 long_notice_sent_at，同一張只預告一次。
 //     （原本是下午 4:00，2026-11 使用者決定提前到 1:00；只改排程，見 maintenance/move_preview_to_1pm.sql）
+//
+// 兩則最下面都有一段「未來假期」（2026-11 使用者決定）：本月剩下的日子＋後面 3 個月內開始的
+// 已核准假（不含 WFH），例如 1 月就寫「未來假期（1～4 月）」。從「下個上班日的隔天」開始列 ——
+// 今天的在今日名單、下個上班日的在 13:00 的隔天名單裡，不重複列。
+// 這段取代了原本的「長假預告」（scope=long，已停用；排程由 migration 20261130 刪除）。
 //
 // 兩則刻意共用同一支：內容組法完全一樣，只差在查哪一天、標題怎麼寫、
 // 以及沒人請假時要不要出聲。複製成兩支遲早會改到不一致。
@@ -1002,7 +1059,9 @@ Deno.serve(async req => {
         headers: { 'Content-Type': 'application/json' },
       })
     }
-    if (scopeParam === 'long') return json(await postLongLeaveNotice(db, lang, today))
+    // 長假預告已停用（2026-11，改成每天的「未來假期」）。排程刪掉之前如果還被呼叫，什麼都不發，
+    // 不能落到下面被當成今日名單多發一則
+    if (scopeParam === 'long') return json({ ok: true, skipped: 'long notice retired' })
     const target = scope === 'next' ? nextWorkday(today) : today
     const tomorrow = scope === 'next' && isTomorrow(today, target)
     const params = dateParams(lang, target)
@@ -1035,6 +1094,7 @@ Deno.serve(async req => {
       const line = t(lang, emptyKey, params)
       await postToChannel(requireEnv('SLACK_LEAVE_CHANNEL'), line, [
         section(line),
+        ...(await futureLeaveBlocks(db, lang, today)),
         contextLine(t(lang, scope === 'today' ? 'digest_footer' : 'preview_footer')),
       ])
       return json({ scope, date: target, count: 0, posted: true })
@@ -1063,6 +1123,7 @@ Deno.serve(async req => {
       if (rows.length === 0) continue   // 空的組別整段不顯示
       blocks.push(section(t(lang, 'digest_group_heading', { label, lines: rows.map(l => digestLine(l, lang)).join('\n') })))
     }
+    blocks.push(...(await futureLeaveBlocks(db, lang, today)))
     blocks.push(contextLine(t(lang, scope === 'today' ? 'digest_footer' : 'preview_footer')))
 
     // 摘要文字是手機通知列上看到的那一行，週五那則不能寫「明天」
@@ -1088,12 +1149,10 @@ Deno.serve(async req => {
   }
 })
 
-// ===== 長假預告（scope=long） =====
+// ===== 未來假期（2026-11） =====
 
-/** 3 個上班日以上算長假（使用者決定 2026-11）。 */
-const LONG_LEAVE_MIN_WORKDAYS = 3
-/** 開始前約兩個月預告（8 週）。 */
-const LONG_LEAVE_LOOKAHEAD_DAYS = 56
+const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const monthName = (lang: Lang, m0: number) => (lang === 'en' ? EN_MONTHS[m0] : String(m0 + 1))
 
 function addDays(date: string, n: number): string {
   const d = new Date(`${date}T00:00:00Z`)
@@ -1101,55 +1160,46 @@ function addDays(date: string, n: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-async function postLongLeaveNotice(db: ReturnType<typeof adminClient>, lang: Lang, today: string) {
-  // 還沒預告過、明天以後才開始、兩個月內開始的已核准假單。
-  // 開始日在兩個月以後的，等時間到了再發；太晚才核准、離開始不到兩個月的，這次就會被撈到（補發）。
-  // 今天就開始的不在這裡：早上的今日名單已經有他。
+/** Slack 一個 section 最多 3000 字，人多的話分成好幾段 */
+const SECTION_LIMIT = 2800
+
+/**
+ * 「未來假期（本月～3 個月後）」那一段：下個上班日的隔天起、到 3 個月後的月底之前開始的已核准假，
+ * 不含 WFH，依開始日排序。沒有的話也顯示「目前沒有」，看得出這段有在運作。
+ */
+async function futureLeaveBlocks(db: ReturnType<typeof adminClient>, lang: Lang, today: string): Promise<unknown[]> {
+  const from = addDays(nextWorkday(today), 1)
+  const t0 = new Date(`${today}T00:00:00Z`)
+  const last = new Date(Date.UTC(t0.getUTCFullYear(), t0.getUTCMonth() + 4, 0))   // 3 個月後的月底
+  const to = last.toISOString().slice(0, 10)
+
   const { data, error } = await db
     .from('leave_requests')
     .select(LEAVE_SELECT)
     .eq('status', 'approved')
-    .is('long_notice_sent_at', null)
-    .gt('start_date', today)
-    .lte('start_date', addDays(today, LONG_LEAVE_LOOKAHEAD_DAYS))
+    .gte('start_date', from)
+    .lte('start_date', to)
     .order('start_date')
-  if (error) throw new Error(`讀取假單失敗：${error.message}`)
+  if (error) throw new Error(`讀取未來假期失敗：${error.message}`)
 
-  const longOnes = ((data ?? []) as unknown as LeaveRow[])
-    .map(l => ({ l, n: countWorkdays(l.start_date, l.end_date) }))
-    .filter(x => x.n >= LONG_LEAVE_MIN_WORKDAYS)
-  if (longOnes.length === 0) return { scope: 'long', date: today, count: 0, posted: false }
+  const rows = ((data ?? []) as unknown as LeaveRow[])
+    .filter(l => !l.leave_type?.is_wfh)
+    .sort((a, b) => a.start_date.localeCompare(b.start_date)
+      || (a.start_time ?? '').localeCompare(b.start_time ?? '')
+      || (a.requester?.full_name ?? '').localeCompare(b.requester?.full_name ?? ''))
+  const label = t(lang, 'future_label', { from: monthName(lang, t0.getUTCMonth()), to: monthName(lang, last.getUTCMonth()) })
+  const lines = rows.length ? rows.map(l => announceLine(l, lang)) : [t(lang, 'future_empty')]
 
-  const line = ({ l, n }: { l: LeaveRow; n: number }) => t(lang, 'long_line', {
-    name: (l.requester?.full_name ?? t(lang, 'unknown_person'))
-      + (l.proxy?.full_name ? t(lang, 'digest_proxy_suffix', { name: l.proxy.full_name }) : ''),
-    type: leaveTypeName(l, lang),
-    range: dateLabel(l),
-    n,
-  })
-  const leave = longOnes.filter(x => !x.l.leave_type?.is_wfh)
-  const wfh = longOnes.filter(x => x.l.leave_type?.is_wfh)
-
-  const blocks: unknown[] = [section(t(lang, 'long_heading'))]
-  // 在家工作分開列（使用者決定）：他們有在工作，只是不在辦公室
-  for (const [label, rows] of [[t(lang, 'digest_group_leave'), leave], [t(lang, 'digest_group_wfh'), wfh]] as const) {
-    if (rows.length === 0) continue
-    blocks.push(section(t(lang, 'digest_group_heading', { label, lines: rows.map(line).join('\n') })))
+  const chunks: string[][] = [[]]
+  let size = 0
+  for (const line of lines) {
+    if (size + line.length + 1 > SECTION_LIMIT && chunks[chunks.length - 1].length) { chunks.push([]); size = 0 }
+    chunks[chunks.length - 1].push(line)
+    size += line.length + 1
   }
-  blocks.push(contextLine(t(lang, 'long_footer')))
-
-  const summary = leave.length > 0
-    ? t(lang, 'long_summary_text', { n: leave.length })
-    : t(lang, 'long_summary_text_wfh', { n: wfh.length })
-  await postToChannel(requireEnv('SLACK_LEAVE_CHANNEL'), summary, blocks)
-
-  // 發成功才標記；發失敗（例如 bot 不在頻道裡）的話，明天會再試一次
-  const { error: markError } = await db.from('leave_requests')
-    .update({ long_notice_sent_at: new Date().toISOString() })
-    .in('id', longOnes.map(x => x.l.id))
-  if (markError) console.error('標記長假預告失敗：', markError.message)
-
-  return { scope: 'long', date: today, count: leave.length, wfh: wfh.length, posted: true }
+  return chunks.map((c, i) => section(i === 0
+    ? t(lang, 'digest_group_heading', { label, lines: c.join('\n') })
+    : c.join('\n')))
 }
 
 function json(body: unknown, status = 200): Response {

@@ -2143,13 +2143,21 @@ async function notifyProxy(db: SupabaseClient, leave: LeaveRow) {
 }
 
 /**
- * 當天臨時請假：核准當下若假期已涵蓋今天且過了每日公告時間，補一則頻道公告。
+ * 核准之後的群組公告：請假 → 「新增假期」公告（交給 send-slack-notification）；
+ * 在家工作 → 照舊，核准當下若已涵蓋今天且過了每日公告時間，補一則「今日在家工作」。
  *
  * 在家工作用另一組文字 —— 他有在工作，只是不在辦公室。沿用「今日臨時請假」
  * 的字眼會讓同事以為今天找不到他。早上 9:00 的彙整已經把 WFH 分成獨立一組，
  * 這則補發的公告要跟它一致。
  */
 async function notifyChannelIfToday(db: SupabaseClient, leave: LeaveRow) {
+  // 請假（不是 WFH）：2026-11 起改成核准當下就在群組發「新增假期」公告，取代這則「今日臨時請假」。
+  // 公告要記下發在哪裡（HR 修改、刪除時要改寫／收回），那套邏輯只寫在 send-slack-notification，這裡請它發。
+  if (!leave.leave_type?.is_wfh) {
+    const { error } = await db.functions.invoke('send-slack-notification', { body: { type: 'leave_announce', request_id: leave.id } })
+    if (error) console.error('新增假期公告失敗：', error.message)
+    return
+  }
   const now = new Date(Date.now() + 8 * 3600 * 1000)
   const today = now.toISOString().slice(0, 10)
   const coversToday = leave.start_date <= today && leave.end_date >= today

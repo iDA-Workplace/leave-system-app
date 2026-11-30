@@ -5,7 +5,7 @@
 // 用 esm.sh 而不是 jsr:，因為前者在所有版本的 Supabase Edge Runtime 上都能跑；
 // jsr: 只有比較新的 runtime 支援，而這個專案的 runtime 版本無從確認。
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { normalizeLang, t, type Lang } from './i18n.ts'
+import { normalizeLang, t, weekdayKey, type Lang } from './i18n.ts'
 
 /**
  * 台灣沒有日光節約時間，全年固定 UTC+8，所以直接用固定位移就夠，
@@ -232,6 +232,37 @@ export function digestLine(l: LeaveRow, lang: Lang, { markFullDay = false } = {}
   if (isMultiDay(l)) return `• ${name}　${type}（${t(lang, 'multiday_range', { range: dateLabel(l) })}）`
   if (isFullDay(l)) return `• ${name}　${type}${markFullDay ? t(lang, 'full_day_marker') : ''}`
   return `• ${name}　${type}　${timeLabel(l, lang)}`
+}
+
+/** 「1/12（一）」／「Mon 1/12」 */
+export function dayLabel(date: string, lang: Lang): string {
+  const d = new Date(`${date.slice(0, 10)}T00:00:00Z`)
+  return t(lang, 'day_label', { m: d.getUTCMonth() + 1, d: d.getUTCDate(), w: t(lang, weekdayKey(d.getUTCDay())) })
+}
+
+/**
+ * 「新增假期」公告與每日名單「未來假期」用的一行（2026-11 使用者決定）：
+ * 誰、哪天（幾點）、請多久、職務代理人；不寫假別與事由。
+ *   • 王小明　1/12（一）　請假 1 天（職務代理人：陳小華）
+ *   • 王小明　12/1（二）～12/3（四）　請假 3 天（…）       多天＝扣掉週末與國定假日的上班日數
+ *   • 王小明　1/12（一）13:00-16:00　請假 3 小時（…）      未滿 8 小時用小時
+ */
+export function announceLine(l: LeaveRow, lang: Lang): string {
+  const name = l.requester?.full_name ?? t(lang, 'unknown_person')
+  const proxy = l.proxy?.full_name ? t(lang, 'digest_proxy_suffix', { name: l.proxy.full_name }) : ''
+  let when: string
+  let duration: string
+  if (isMultiDay(l)) {
+    when = t(lang, 'announce_range', { from: dayLabel(l.start_date, lang), to: dayLabel(l.end_date, lang) })
+    duration = t(lang, 'days_unit', { n: countWorkdays(l.start_date, l.end_date) })
+  } else if (isFullDay(l) || !l.start_time || !l.end_time) {
+    when = dayLabel(l.start_date, lang)
+    duration = t(lang, 'days_unit', { n: 1 })
+  } else {
+    when = `${dayLabel(l.start_date, lang)}${lang === 'en' ? ' ' : ''}${hhmm(l.start_time)}-${hhmm(l.end_time)}`
+    duration = t(lang, 'hours_unit', { n: l.hours ?? 0 })
+  }
+  return t(lang, 'announce_line', { name, when, duration, proxy })
 }
 
 /**

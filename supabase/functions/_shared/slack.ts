@@ -33,6 +33,21 @@ async function callSlack(method: string, payload: unknown): Promise<Record<strin
   return body
 }
 
+/** 改寫 bot 自己發過的訊息（新增假期公告：HR 改了假單內容）。 */
+export function updateMessage(channel: string, ts: string, text: string, blocks?: unknown[]) {
+  return callSlack('chat.update', { channel, ts, text, blocks })
+}
+
+/** 收回 bot 自己發過的訊息（新增假期公告：假單被刪除）。訊息已經不在就當作成功。 */
+export async function deleteMessage(channel: string, ts: string) {
+  try {
+    return await callSlack('chat.delete', { channel, ts })
+  } catch (e) {
+    if (String((e as Error).message).includes('message_not_found')) return { ok: true }
+    throw e
+  }
+}
+
 /** 發到頻道。channel 傳頻道 ID（C 開頭）。 */
 export function postToChannel(channel: string, text: string, blocks?: unknown[]) {
   return callSlack('chat.postMessage', { channel, text, blocks, unfurl_links: false })
