@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import { Button, Card, Chip, ConfirmDialog, Skeleton, Textarea } from '../components/ui'
+import { Button, Card, Chip, ConfirmDialog, Skeleton, Tabs, Textarea } from '../components/ui'
 import { useToast } from '../context/ToastContext'
 import { fetchAnnualLeaveDays, leaveTypeName } from '../lib/leaveEntitlements'
 import { useLanguage } from '../context/LanguageContext'
@@ -9,8 +9,12 @@ import MassageHomeWidget from './benefits/MassageHomeWidget'
 import './Home.css'
 import AttachmentLink from '../components/AttachmentLink'
 import ProxyRequestsCard from '../components/ProxyRequestsCard'
+import BulletinBoard from '../components/bulletin/BulletinBoard'
+import { BULLETIN_EVENT, fetchUnreadBulletinCount } from '../lib/bulletin'
 
 const APPROVER_ROLES = ['supervisor', 'deputy_supervisor', 'boss']
+// 鈴鐺帶這些錨點進首頁＝要處理待辦 → 直接顯示「總覽」
+const OVERVIEW_HASHES = ['#pending-team-approvals', '#pending-proxy']
 const STATUS_TONES = {
   pending: 'warning',
   approved: 'success',
@@ -92,6 +96,12 @@ function Home({ userProfile }) {
   const [approvalPage, setApprovalPage] = useState(1)
   const APPROVAL_PAGE_SIZE = 5
   const location = useLocation()
+  const overviewHash = OVERVIEW_HASHES.includes(location.hash)
+  // 選的分頁跟著這次的網址：鈴鐺再點一次（帶 #pending-…）就回到總覽，不用 effect 重設
+  const [viewChoice, setViewChoice] = useState(null)
+  const view = (viewChoice?.key === location.key && viewChoice.v) || (overviewHash ? 'overview' : 'board')
+  const setView = v => setViewChoice({ key: location.key, v })
+  const [unreadBulletin, setUnreadBulletin] = useState(0)
 
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const now = new Date()
@@ -118,6 +128,13 @@ function Home({ userProfile }) {
     }
   }, [location.hash, queueLoading])
   useEffect(() => { setApprovalPage(1) }, [approvalQueue.length])
+  useEffect(() => {
+    let alive = true
+    const load = () => fetchUnreadBulletinCount().then(n => { if (alive) setUnreadBulletin(n) })
+    load()
+    window.addEventListener(BULLETIN_EVENT, load)
+    return () => { alive = false; window.removeEventListener(BULLETIN_EVENT, load) }
+  }, [userProfile?.id])
 
   async function fetchEntitlement() {
     if (!userProfile?.id) return
@@ -369,6 +386,17 @@ function Home({ userProfile }) {
         <p className="dash-welcome__subtitle">{t('home_today_is', { date: todayLabel })}{pendingSentence}</p>
       </div>
 
+      {/* 首頁兩頁（2026-12）：公告欄（預設）／總覽。鈴鐺帶 #pending-… 進來的是要處理待辦 → 總覽 */}
+      <div className="dash-switch">
+        <Tabs tabs={[
+          { key: 'board', label: t('home_tab_board'), active: view === 'board', badge: unreadBulletin, onClick: () => setView('board') },
+          { key: 'overview', label: t('home_tab_overview'), active: view === 'overview', onClick: () => setView('overview') },
+        ]} />
+      </div>
+
+      {view === 'board' && <BulletinBoard userProfile={userProfile} />}
+
+      {view === 'overview' && (<>
       {/* 按摩報名期間才會出現（沒有開放中的期數就什麼都不顯示） */}
       <MassageHomeWidget userProfile={userProfile} />
 
@@ -617,6 +645,8 @@ function Home({ userProfile }) {
           </Card>
         </div>
       </div>
+
+      </>)}
 
       {rejectTarget && (
         <ConfirmDialog

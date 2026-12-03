@@ -6,6 +6,10 @@
 //   rejected                    假單被拒絕           → 私訊申請人
 //   leave_announce_update       HR 修改或刪除假單之後 → 群組裡那則「新增假期」公告跟著改／收回
 //   leave_announce              Slack 上核准（slack-interactions）之後 → 發「新增假期」公告
+//   bulletin_published          公告欄發布或修改了一則公告（request_id = 公告 id）→ 第一次：發到請假群組＋
+//                               App 推播給所有在職同仁；之後：改寫群組那則訊息（不再推播）
+//   bulletin_delete             刪除公告（request_id = 公告 id）→ 收回群組那則訊息、刪掉檔案與公告。
+//                               只有管理員／HR／老闆能刪：這裡會用呼叫者的登入身分再確認一次
 //
 // 新增假期公告（2026-11 使用者決定）：假單一核准（含 HR 代登記）就在群組（SLACK_LEAVE_CHANNEL）
 // 發一則「誰、哪天、請多久、職務代理人」，不用等到前一天、當天的請假名單。
@@ -37,6 +41,7 @@ import {
   LEAVE_SELECT, toRecipients, proxyDetailLines, announceLine, type LeaveRow, type Recipient,
 } from '../_shared/leave.ts'
 import { dmManyLocalized, postToChannel, updateMessage, deleteMessage, section, contextLine } from '../_shared/slack.ts'
+import { pushToUsers } from '../_shared/push.ts'
 import { normalizeLang, t, type Lang } from '../_shared/i18n.ts'
 
 const CORS = {
@@ -69,6 +74,11 @@ Deno.serve(async (req) => {
     // 這兩種在讀假單之前處理：HR 刪除之後假單已經不在了，一樣要能收回公告
     if (type === 'leave_announce_update') return json({ channel: await syncAnnouncement(db, request_id, 'update') })
     if (type === 'leave_announce') return json({ channel: await syncAnnouncement(db, request_id, 'create') })
+    if (type === 'bulletin_published') return json(await syncBulletin(db, request_id))
+    if (type === 'bulletin_delete') {
+      if (!(await callerIsBulletinEditor(db, req))) return json({ error: '只有管理員、HR、老闆可以刪除公告' }, 403)
+      return json(await deleteBulletin(db, request_id))
+    }
 
     const { data, error } = await db
       .from('leave_requests').select(LEAVE_SELECT).eq('id', request_id).single()
@@ -278,6 +288,98 @@ async function notifyApproved(db: ReturnType<typeof adminClient>, leave: LeaveRo
   results.channel = await announceApproved(db, leave)
 
   return results
+}
+
+// ===== 公告欄（2026-12） =====
+
+interface BulletinRow {
+  id: string; category: string; title: string; title_en: string | null; body: string; body_en: string | null
+  cover_path: string | null; attachments: { path?: string }[] | null; slack_channel: string | null; slack_ts: string | null
+}
+
+/** 呼叫者（網頁登入的人）是不是管理員、HR 或老闆 */
+async function callerIsBulletinEditor(db: ReturnType<typeof adminClient>, req: Request): Promise<boolean> {
+  const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
+  if (!token) return false
+  const { data: auth } = await db.auth.getUser(token)
+  if (!auth?.user) return false
+  const { data: u } = await db.from('users').select('is_admin, is_finance, role, is_active').eq('id', auth.user.id).maybeSingle()
+  return !!u && u.is_active !== false && (u.is_admin || u.is_finance || u.role === 'boss')
+}
+
+function bulletinMessage(p: BulletinRow, lang: Lang) {
+  const title = (lang === 'en' && p.title_en) || p.title
+  const body = ((lang === 'en' && p.body_en) || p.body || '').replace(/\s+/g, ' ').trim()
+  const excerpt = body.length > 140 ? `${body.slice(0, 140)}…` : body
+  const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
+  const blocks: unknown[] = [section(t(lang, 'bulletin_heading', { category: t(lang, `bulletin_cat_${p.category}` as never), title }))]
+  if (excerpt) blocks.push(section(excerpt))
+  if (site) {
+    blocks.push({ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: t(lang, 'bulletin_btn'), emoji: true }, url: `${site}/?post=${p.id}` }] })
+  } else {
+    blocks.push(contextLine(t(lang, 'bulletin_note')))
+  }
+  return { text: t(lang, 'bulletin_text', { title }), blocks, title, excerpt }
+}
+
+/** 發布或修改公告之後：第一次就發到群組＋推播；之後只改寫群組那則（內容一樣就不動）。 */
+async function syncBulletin(db: ReturnType<typeof adminClient>, postId: string) {
+  const { data } = await db.from('bulletin_posts')
+    .select('id, category, title, title_en, body, body_en, cover_path, attachments, slack_channel, slack_ts')
+    .eq('id', postId).maybeSingle()
+  const post = data as BulletinRow | null
+  if (!post) return { skipped: '找不到這則公告' }
+  const channel = Deno.env.get('SLACK_LEAVE_CHANNEL')
+  const lang = channelLang()
+  const msg = bulletinMessage(post, lang)
+
+  if (post.slack_ts && post.slack_channel) {
+    await updateMessage(post.slack_channel, post.slack_ts, msg.text, msg.blocks)
+    return { channel: 'updated' }
+  }
+  // 先占位（slack_ts 填一個記號），兩個人同時按儲存也只會發一次
+  const { data: claimed } = await db.from('bulletin_posts').update({ slack_ts: 'pending' })
+    .eq('id', postId).is('slack_ts', null).select('id')
+  if (!claimed?.length) return { skipped: '這則公告已經發過了' }
+
+  const results: Record<string, unknown> = {}
+  if (channel) {
+    try {
+      const res = await postToChannel(channel, msg.text, msg.blocks)
+      await db.from('bulletin_posts').update({ slack_channel: res.channel, slack_ts: res.ts }).eq('id', postId)
+      results.channel = 'posted'
+    } catch (e) {
+      await db.from('bulletin_posts').update({ slack_ts: null }).eq('id', postId)
+      results.channel = `failed: ${(e as Error).message}`
+    }
+  } else {
+    results.channel = '未設定 SLACK_LEAVE_CHANNEL'
+  }
+  // App 推播：所有在職同仁（沒開通知的人 send-push 會略過）
+  const { data: people } = await db.from('users').select('id').or('is_active.is.null,is_active.eq.true')
+  results.push = await pushToUsers((people ?? []).map(p => p.id), { title: msg.text, body: msg.excerpt },
+    { url: `/?post=${postId}`, tag: `bulletin-${postId}` })
+  return results
+}
+
+/** 刪除公告：收回群組那則、刪掉檔案，最後刪公告本身（已讀紀錄跟著刪）。 */
+async function deleteBulletin(db: ReturnType<typeof adminClient>, postId: string) {
+  const { data } = await db.from('bulletin_posts')
+    .select('id, category, title, title_en, body, body_en, cover_path, attachments, slack_channel, slack_ts')
+    .eq('id', postId).maybeSingle()
+  const post = data as BulletinRow | null
+  if (!post) return { skipped: '找不到這則公告' }
+  if (post.slack_channel && post.slack_ts && post.slack_ts !== 'pending') {
+    try { await deleteMessage(post.slack_channel, post.slack_ts) } catch (e) { console.error('收回公告訊息失敗', e) }
+  }
+  const paths = [post.cover_path, ...(post.attachments ?? []).map(a => a?.path)].filter((x): x is string => !!x)
+  if (paths.length) {
+    const { error } = await db.storage.from('bulletin').remove(paths)
+    if (error) console.error('刪除公告檔案失敗', error.message)
+  }
+  const { error } = await db.from('bulletin_posts').delete().eq('id', postId)
+  if (error) return { error: error.message }
+  return { deleted: true }
 }
 
 /** 核准（含 HR 代登記）之後的群組公告：請假 → 新增假期公告；在家工作 → 照舊，只在當天補發。 */
