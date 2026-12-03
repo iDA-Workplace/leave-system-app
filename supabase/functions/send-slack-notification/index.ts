@@ -326,6 +326,7 @@ async function notifyBossSuggestions(db: ReturnType<typeof adminClient>) {
 interface BulletinRow {
   id: string; category: string; title: string; title_en: string | null; body: string; body_en: string | null
   cover_path: string | null; attachments: { path?: string }[] | null; slack_channel: string | null; slack_ts: string | null
+  items?: { zh?: string; en?: string; audience?: string; kind?: string }[] | null
 }
 
 /** 呼叫者（網頁登入的人）是不是管理員、HR 或老闆 */
@@ -343,20 +344,39 @@ function bulletinMessage(p: BulletinRow, lang: Lang) {
   const body = ((lang === 'en' && p.body_en) || p.body || '').replace(/\s+/g, ' ').trim()
   const excerpt = body.length > 140 ? `${body.slice(0, 140)}…` : body
   const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
-  const blocks: unknown[] = [section(t(lang, 'bulletin_heading', { category: t(lang, `bulletin_cat_${p.category}` as never), title }))]
-  if (excerpt) blocks.push(section(excerpt))
+  // 系統更新（2026-12 使用者決定）：標題本身就是活潑的「✨ What's New in the iDA App：…」／「🛠️ What We Fixed：…」，
+  // 內容列出每一項＋for 誰；新功能和修正都有的話分兩段
+  const isUpdate = p.category === 'update'
+  const blocks: unknown[] = [section(isUpdate
+    ? t(lang, 'bulletin_update_heading', { title })
+    : t(lang, 'bulletin_heading', { category: t(lang, `bulletin_cat_${p.category}` as never), title }))]
+  // 系統更新常常是一篇短文：整篇放進群組（保留分段），其他公告只放摘要
+  const fullBody = ((lang === 'en' && p.body_en) || p.body || '').trim()
+  if (isUpdate && fullBody) blocks.push(section(fullBody.length > 2900 ? `${fullBody.slice(0, 2900)}…` : fullBody))
+  else if (excerpt) blocks.push(section(excerpt))
+  const items = Array.isArray(p.items) ? p.items : []
+  if (isUpdate && items.length) {
+    const forKey = (a?: string) => (a === 'admin' ? 'bulletin_for_admin' : a === 'boss' ? 'bulletin_for_boss' : 'bulletin_for_employee')
+    const line = (it: { zh?: string; en?: string; audience?: string }) => `• ${(lang === 'en' && it.en) || it.zh || ''}　_${t(lang, forKey(it.audience))}_`
+    const fixes = items.filter(it => it.kind === 'fix')
+    const news = items.filter(it => it.kind !== 'fix')
+    const groups = fixes.length && news.length
+      ? [`${t(lang, 'bulletin_kind_new')}\n${news.map(line).join('\n')}`, `${t(lang, 'bulletin_kind_fix')}\n${fixes.map(line).join('\n')}`]
+      : [items.map(line).join('\n')]
+    for (const g of groups) blocks.push(section(g.slice(0, 2900)))
+  }
   if (site) {
     blocks.push({ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: t(lang, 'bulletin_btn'), emoji: true }, url: `${site}/?post=${p.id}` }] })
   } else {
     blocks.push(contextLine(t(lang, 'bulletin_note')))
   }
-  return { text: t(lang, 'bulletin_text', { title }), blocks, title, excerpt }
+  return { text: isUpdate ? t(lang, 'bulletin_update_text', { title }) : t(lang, 'bulletin_text', { title }), blocks, title, excerpt }
 }
 
 /** 發布或修改公告之後：第一次就發到群組＋推播；之後只改寫群組那則（內容一樣就不動）。 */
 async function syncBulletin(db: ReturnType<typeof adminClient>, postId: string) {
   const { data } = await db.from('bulletin_posts')
-    .select('id, category, title, title_en, body, body_en, cover_path, attachments, slack_channel, slack_ts')
+    .select('id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts')
     .eq('id', postId).maybeSingle()
   const post = data as BulletinRow | null
   if (!post) return { skipped: '找不到這則公告' }
@@ -396,7 +416,7 @@ async function syncBulletin(db: ReturnType<typeof adminClient>, postId: string) 
 /** 刪除公告：收回群組那則、刪掉檔案，最後刪公告本身（已讀紀錄跟著刪）。 */
 async function deleteBulletin(db: ReturnType<typeof adminClient>, postId: string) {
   const { data } = await db.from('bulletin_posts')
-    .select('id, category, title, title_en, body, body_en, cover_path, attachments, slack_channel, slack_ts')
+    .select('id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts')
     .eq('id', postId).maybeSingle()
   const post = data as BulletinRow | null
   if (!post) return { skipped: '找不到這則公告' }

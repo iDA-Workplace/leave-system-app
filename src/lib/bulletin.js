@@ -13,7 +13,7 @@ export const BULLETIN_EVENT = 'bulletin-changed'
 
 const POST_SELECT = `
   id, category, title, title_en, body, body_en, items, cover_path, attachments, link_url, event_at,
-  pinned, expires_at, published_at, updated_at, created_by,
+  pinned, expires_at, published_at, updated_at, created_by, seed_key, slack_ts,
   author:users!bulletin_posts_created_by_fkey(full_name)
 `
 
@@ -68,6 +68,18 @@ export async function uploadBulletinFile(postId, file) {
 export async function removeBulletinFiles(paths) {
   const list = paths.filter(Boolean)
   if (list.length) await supabase.storage.from('bulletin').remove(list)
+}
+
+/**
+ * 系統更新公告是開發者用 SQL 新增的（seed_key 有值），資料庫沒辦法自己發 Slack。
+ * 所以第一個打開公告欄的人，會順便請後台把「還沒發過、7 天內」的系統更新發到群組＋推播。
+ * 後台會先占位，很多人同時打開也只會發一次。
+ */
+export function announcePendingUpdates(posts) {
+  const since = Date.now() - 7 * 86400000
+  for (const p of posts) {
+    if (p.seed_key && !p.slack_ts && new Date(p.published_at).getTime() >= since) announceBulletin(p.id)
+  }
 }
 
 /** 發布或修改之後：群組訊息、推播交給後台（第一次發，之後只改寫群組那則） */

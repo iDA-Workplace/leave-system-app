@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { Button, Skeleton } from '../ui'
 import { useLanguage } from '../../context/LanguageContext'
 import {
-  BULLETIN_CATEGORIES, BULLETIN_EVENT, fetchBulletin, isBulletinEditor, isExpired, postTitle, shortDate, shortDateTime,
+  BULLETIN_CATEGORIES, BULLETIN_EVENT, announcePendingUpdates, fetchBulletin, isBulletinEditor, isExpired, postTitle, shortDate, shortDateTime,
 } from '../../lib/bulletin'
 import BulletinPostDialog from './BulletinPostDialog'
 import BulletinEditor from './BulletinEditor'
@@ -48,7 +48,11 @@ export default function BulletinBoard({ userProfile }) {
     let alive = true
     if (!userId) return undefined
     const refresh = () => fetchBulletin(userId).then(d => { if (alive) setData(d) })
-    refresh()
+    fetchBulletin(userId).then(d => {
+      if (!alive) return
+      setData(d)
+      announcePendingUpdates(d.posts)
+    })
     window.addEventListener(BULLETIN_EVENT, refresh)
     return () => { alive = false; window.removeEventListener(BULLETIN_EVENT, refresh) }
   }, [userId])
