@@ -10,7 +10,8 @@
 --     「7 天內、還沒發過」的系統更新發到群組（只會發一次）
 --
 -- 這支也把第一則系統更新（release-2026-12）的標題改成同樣的風格、英文潤飾。
--- 兩則都還沒發過群組，合併後會一起發到請假群組（各一則）。
+-- 合併後只有「匿名意見箱上線」這則會發到請假群組；第一則先暫停（hold），等使用者決定。
+-- 使用者決定：這次用一篇文介紹，不列條列，也不寫老闆會回覆（統一由 Minimon 回覆）。
 --
 -- 用法：Supabase 主控台 → SQL Editor，整份貼上執行。可以重複執行（內容以這支為準）。
 -- ============================================================================
@@ -19,15 +20,17 @@ insert into public.bulletin_posts (seed_key, category, title, title_en, body, bo
 values (
   'release-2026-12-04-suggestion-box', 'update',
   '✨ What''s New in the iDA App：匿名意見箱上線', '✨ What''s New in the iDA App: Anonymous Suggestion Box',
-  '紙本的匿名信箱改成線上的了！建議、抱怨、檢舉都可以寫，內容只有老闆看得到，系統完全不記錄是誰寫的。',
-  'Our paper suggestion box is now online! Share suggestions, complaints or reports. Only the boss can read them, and the app never records who wrote them.',
-  '[
-    {"kind": "new", "zh": "左側選單新增「意見箱」：匿名寫意見，一則最多 5,000 字", "en": "A new “Suggestion Box” in the side menu: write anonymously, up to 5,000 characters", "audience": "employee"},
-    {"kind": "new", "zh": "在 Slack 私訊 Minimon「意見箱」，也可以寫意見、查看回覆", "en": "You can also DM Minimon “suggestion” in Slack to write a message or check replies", "audience": "employee"},
-    {"kind": "new", "zh": "送出後會拿到一組匿名代碼，用它查看 Minimon 的回覆、接著補充", "en": "After sending, you’ll get an anonymous code to read Minimon’s replies and add follow-ups", "audience": "employee"},
-    {"kind": "new", "zh": "意見箱的收件匣：以 Minimon 的名義回覆、標記已處理或封存；有新意見時 Minimon 會私訊通知", "en": "Suggestion inbox: reply as Minimon and mark messages as handled or archived; Minimon will DM you when something new arrives", "audience": "boss"},
-    {"kind": "new", "zh": "系統更新公告現在也會發到 Slack 請假群組，並推播給大家", "en": "System update posts are now also shared in the Slack leave channel and sent as app notifications", "audience": "employee"}
-  ]'::jsonb
+  '紙本的匿名信箱正式搬到線上了！📮
+
+現在左側選單多了「意見箱」，不管是建議、抱怨還是檢舉，都可以匿名寫下來，一則最多 5,000 字。不方便開網站的話，也可以直接在 Slack 私訊 Minimon「意見箱」來寫。
+
+系統完全不會記錄是誰寫的。送出後你會拿到一組匿名代碼，之後用這組代碼就能查看回覆、接著補充。所有匿名意見都會統一由 Minimon 回覆。',
+  'Our paper suggestion box has moved online! 📮
+
+You’ll now find a “Suggestion Box” in the side menu, where you can anonymously share suggestions, complaints or reports (up to 5,000 characters each). You can also DM Minimon “suggestion” in Slack to write one.
+
+The app never records who wrote a message. After you send it, you’ll get an anonymous code that lets you check replies and add follow-ups. All anonymous messages are answered by Minimon.',
+  null
 )
 on conflict (seed_key) do update set
   title = excluded.title, title_en = excluded.title_en, body = excluded.body, body_en = excluded.body_en, items = excluded.items;
@@ -47,6 +50,11 @@ update public.bulletin_posts set
     {"kind": "new", "zh": "按摩名額想讓給特定同仁時，可以請管理員在後台「換人」", "en": "To give your massage spot to a specific colleague, ask an admin to reassign it", "audience": "admin"}
   ]'::jsonb
 where seed_key = 'release-2026-12';
+
+-- 第一則先不要發到群組（使用者 2026-12-05：改好、確認後再決定）。
+-- 'hold' 讓網站不會自動把它發出去；之後要發的話另外給一段 SQL 把它清掉
+update public.bulletin_posts set slack_ts = 'hold'
+ where seed_key = 'release-2026-12' and slack_ts is null;
 
 -- 驗收：兩列都要是「是」
 select '系統更新公告：匿名意見箱' as 項目,

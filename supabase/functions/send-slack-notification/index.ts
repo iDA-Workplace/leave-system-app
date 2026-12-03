@@ -350,7 +350,10 @@ function bulletinMessage(p: BulletinRow, lang: Lang) {
   const blocks: unknown[] = [section(isUpdate
     ? t(lang, 'bulletin_update_heading', { title })
     : t(lang, 'bulletin_heading', { category: t(lang, `bulletin_cat_${p.category}` as never), title }))]
-  if (excerpt) blocks.push(section(excerpt))
+  // 系統更新常常是一篇短文：整篇放進群組（保留分段），其他公告只放摘要
+  const fullBody = ((lang === 'en' && p.body_en) || p.body || '').trim()
+  if (isUpdate && fullBody) blocks.push(section(fullBody.length > 2900 ? `${fullBody.slice(0, 2900)}…` : fullBody))
+  else if (excerpt) blocks.push(section(excerpt))
   const items = Array.isArray(p.items) ? p.items : []
   if (isUpdate && items.length) {
     const forKey = (a?: string) => (a === 'admin' ? 'bulletin_for_admin' : a === 'boss' ? 'bulletin_for_boss' : 'bulletin_for_employee')
