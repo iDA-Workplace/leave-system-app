@@ -51,6 +51,11 @@ export default function BulletinPostDialog({ post, userProfile, onClose, onEdit 
 
   const author = post.author?.full_name || t('bulletin_author_system')
   const items = Array.isArray(post.items) ? post.items : []
+  // 系統更新：新功能和修正都有的話分兩段（✨ 新功能／🛠️ 修正）
+  const itemGroups = [
+    { kind: 'new', items: items.filter(it => it.kind !== 'fix') },
+    { kind: 'fix', items: items.filter(it => it.kind === 'fix') },
+  ].filter(g => g.items.length)
 
   return (
     <>
@@ -89,18 +94,21 @@ export default function BulletinPostDialog({ post, userProfile, onClose, onEdit 
               : <span key={i}>{part.text}</span>))}
           </div>
 
-          {items.length > 0 && (
-            <ul className="bb-items">
-              {items.map((it, i) => (
-                <li key={i}>
-                  <span>{(lang === 'en' && it.en) || it.zh}</span>
-                  <span className={`bb-for bb-for--${['admin', 'boss'].includes(it.audience) ? it.audience : 'all'}`}>
-                    {t(it.audience === 'admin' ? 'bulletin_for_admin' : it.audience === 'boss' ? 'bulletin_for_boss' : 'bulletin_for_employee')}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          {itemGroups.map(g => (
+            <div key={g.kind} className="bb-items-group">
+              {itemGroups.length > 1 && <div className="bb-items-group__h">{t(g.kind === 'fix' ? 'bulletin_kind_fix' : 'bulletin_kind_new')}</div>}
+              <ul className="bb-items">
+                {g.items.map((it, i) => (
+                  <li key={i}>
+                    <span>{(lang === 'en' && it.en) || it.zh}</span>
+                    <span className={`bb-for bb-for--${['admin', 'boss'].includes(it.audience) ? it.audience : 'all'}`}>
+                      {t(it.audience === 'admin' ? 'bulletin_for_admin' : it.audience === 'boss' ? 'bulletin_for_boss' : 'bulletin_for_employee')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
 
           {post.link_url && (
             <a className="bb-post__link" href={post.link_url} target="_blank" rel="noreferrer">

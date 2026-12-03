@@ -604,6 +604,13 @@ const T = {
     bulletin_heading: ':mega: *新公告｜{category}*\n*{title}*',
     bulletin_btn: '查看公告',
     bulletin_note: '完整內容請到系統首頁的「公告欄」查看。',
+    bulletin_update_text: '{title}',
+    bulletin_update_heading: '*{title}*',
+    bulletin_kind_new: '*✨ 新功能*',
+    bulletin_kind_fix: '*🛠️ 修正*',
+    bulletin_for_employee: 'for 員工',
+    bulletin_for_admin: 'for 管理員',
+    bulletin_for_boss: 'for 老闆',
 
     // 匿名意見箱（2026-12）：只通知「有新意見」，內容不放進 Slack
     suggestion_new_text: '📮 意見箱收到一則新的匿名意見',
@@ -805,6 +812,13 @@ const T = {
     bulletin_heading: ':mega: *New announcement | {category}*\n*{title}*',
     bulletin_btn: 'Open',
     bulletin_note: 'See the full announcement on the bulletin board on the portal home page.',
+    bulletin_update_text: '{title}',
+    bulletin_update_heading: '*{title}*',
+    bulletin_kind_new: '*✨ New*',
+    bulletin_kind_fix: '*🛠️ Fixed*',
+    bulletin_for_employee: 'for employees',
+    bulletin_for_admin: 'for admins',
+    bulletin_for_boss: 'for the boss',
 
     suggestion_new_text: '📮 New anonymous suggestion',
     suggestion_new_heading: ':mailbox_with_mail: *The suggestion box has a new anonymous message*',

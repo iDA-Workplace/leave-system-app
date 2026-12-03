@@ -7,6 +7,11 @@
 - 做法：每次改版附一支 migration（例如 `supabase/migrations/YYYYMMDD_release_notes_<主題>.sql`），
   `insert into public.bulletin_posts (seed_key, category, title, title_en, body, body_en, items) … on conflict (seed_key) do nothing`，
   `category` 用 `'update'`，`seed_key` 每次不一樣（例如 `release-2026-12-04-suggestion-box`）。範本見 `20261205_release_notes_suggestion_box.sql`。
-- `items` 每一項寫中英文，並標 `audience`：`employee`（for 員工）、`admin`（for 管理員）、`boss`（for 老闆）。
+- 標題要活潑（使用者決定）：新功能用「✨ What's New in the iDA App：<主題>」，修正用「🛠️ What We Fixed：<主題>」，
+  英文標題同樣格式（`What's New in the iDA App: <Topic>`）。英文要檢查文法。
+- `items` 每一項寫中英文，標 `audience`：`employee`（for 員工）、`admin`（for 管理員）、`boss`（for 老闆），
+  以及 `kind`：`new`（新功能）或 `fix`（修正）。兩種都有時，網站與 Slack 會分成「✨ 新功能／🛠️ 修正」兩段。
+- 發到 Slack：SQL 新增的公告沒辦法自己發 Slack。合併後第一個打開公告欄的人，網站會請後台把「7 天內、
+  還沒發過」的系統更新發到請假群組＋App 推播（只會發一次）。不用另外做什麼。
 - 用一般同仁看得懂的話寫，不寫技術細節。
 - 部署步驟裡要列出這支 SQL，讓使用者在合併前執行。
