@@ -17,6 +17,11 @@
   color: var(--sys-color-on-surface-variant);
 }
 
+.dash-switch {
+  display: flex;
+  justify-content: center;
+}
+
 .dash-welcome {
   text-align: center;
   padding: var(--space-200) 0 var(--space-100);
