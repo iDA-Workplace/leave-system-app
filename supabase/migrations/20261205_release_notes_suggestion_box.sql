@@ -22,14 +22,18 @@ values (
   '✨ What''s New in the iDA App：匿名意見箱上線', '✨ What''s New in the iDA App: Anonymous Suggestion Box',
   '紙本的匿名信箱正式搬到線上了！📮
 
-現在左側選單多了「意見箱」，不管是建議、抱怨還是檢舉，都可以匿名寫下來，一則最多 5,000 字。不方便開網站的話，也可以直接在 Slack 私訊 Minimon「意見箱」來寫。
+現在左側選單多了「意見箱」，也可以直接在 Slack 上私訊 Minimon「意見箱」來寫。各種想說的話都可以匿名寫下來，一則最多 5,000 字。
 
-系統完全不會記錄是誰寫的。送出後你會拿到一組匿名代碼，之後用這組代碼就能查看回覆、接著補充。所有匿名意見都會統一由 Minimon 回覆。',
-  'Our paper suggestion box has moved online! 📮
+系統完全不會記錄是誰寫的。送出後你會拿到一組匿名代碼，之後用這組代碼就能查看回覆、接著補充。所有匿名意見統一由 Minimon 回覆。
 
-You’ll now find a “Suggestion Box” in the side menu, where you can anonymously share suggestions, complaints or reports (up to 5,000 characters each). You can also DM Minimon “suggestion” in Slack to write one.
+另外，首頁也新增了「公告欄」！之後公司的新制度、系統更新和各種活動，都會同時發在公告欄和 Slack 群組，記得常來看看喔。',
+  'Our paper suggestion box has officially moved online! 📮
 
-The app never records who wrote a message. After you send it, you’ll get an anonymous code that lets you check replies and add follow-ups. All anonymous messages are answered by Minimon.',
+You’ll now find a “Suggestion Box” in the side menu, or you can DM Minimon “suggestion” in Slack. Whatever’s on your mind, you can write it down anonymously (up to 5,000 characters per message).
+
+The app never records who wrote a message. After you send it, you’ll get an anonymous code that you can use to check replies and add follow-ups. All anonymous messages are answered by Minimon.
+
+Also new: a Bulletin Board on the home page! From now on, new policies, system updates and company events will be posted on the Bulletin Board and in the Slack channel at the same time, so be sure to check it often.',
   null
 )
 on conflict (seed_key) do update set
