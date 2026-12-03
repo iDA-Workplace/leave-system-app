@@ -116,6 +116,34 @@ const T = {
     modal_leave_title: '請假申請',
     modal_submit: '送出',
     modal_cancel: '取消',
+
+    // 匿名意見箱（2026-12）
+    sg_prompt_text: '📮 匿名意見箱',
+    sg_prompt_heading: ':mailbox_with_mail: *匿名意見箱*\n建議、抱怨、檢舉都可以寫，只有老闆看得到。系統不會記錄是誰寫的；送出後會拿到一組匿名代碼，用它查看 Minimon 的回覆。',
+    sg_btn_write: '寫匿名意見',
+    sg_btn_check: '用代碼查看回覆',
+    sg_modal_title: '匿名意見箱',
+    sg_modal_submit: '匿名送出',
+    sg_modal_close: '關閉',
+    sg_field_body: '你的意見（最多 5,000 字）',
+    sg_field_hint: '系統不記錄是誰寫的，只有老闆看得到。內容的細節或寫作習慣可能讓人猜出是誰，請留意。',
+    sg_done: ':white_check_mark: *已匿名送出，謝謝你！*\n\n你的匿名代碼：\n```{code}```\n請記下這組代碼：之後在這裡按「用代碼查看回覆」，或到系統的「意見箱」輸入代碼，就能看到 Minimon 的回覆、接著補充。\n代碼不見了就無法再查看這則意見。',
+    sg_check_title: '查看匿名意見',
+    sg_check_submit: '查看',
+    sg_field_code: '匿名代碼',
+    sg_err_code: '找不到這組代碼的意見，請再確認一次',
+    sg_err_empty: '請先寫下你的意見',
+    sg_err_failed: '送出失敗，請稍後再試',
+    sg_status_open: '待處理',
+    sg_status_handled: '已處理',
+    sg_status_archived: '已封存',
+    sg_thread_head: '*狀態：{status}*',
+    sg_from_me: '*我*（{date}）',
+    sg_from_minimon: '*Minimon*（{date}）',
+    sg_truncated: '…（內容較長，完整內容請到系統的「意見箱」查看）',
+    sg_followup_submit: '送出補充',
+    sg_field_followup: '補充（選填）',
+    sg_followup_done: ':white_check_mark: 已送出補充。',
     field_leave_type: '假別',
     field_leave_type_placeholder: '請選擇',
     field_start_date: '開始日期',
@@ -297,6 +325,33 @@ const T = {
     modal_leave_title: 'Leave Request',
     modal_submit: 'Submit',
     modal_cancel: 'Cancel',
+
+    sg_prompt_text: '📮 Anonymous suggestion box',
+    sg_prompt_heading: ':mailbox_with_mail: *Anonymous suggestion box*\nSuggestions, complaints and reports are welcome, and only the boss can read them. The portal never records who wrote it; you get an anonymous code to read Minimon’s replies.',
+    sg_btn_write: 'Write anonymously',
+    sg_btn_check: 'Check replies with a code',
+    sg_modal_title: 'Suggestion box',
+    sg_modal_submit: 'Send',
+    sg_modal_close: 'Close',
+    sg_field_body: 'Your message (up to 5,000 characters)',
+    sg_field_hint: 'Nobody records who wrote it; only the boss can read it. Details or writing style may hint at who you are.',
+    sg_done: ':white_check_mark: *Sent anonymously — thank you!*\n\nYour anonymous code:\n```{code}```\nKeep this code: tap “Check replies with a code” here, or enter it in the portal’s suggestion box, to read Minimon’s replies and add follow-ups.\nWithout the code you can’t see this message again.',
+    sg_check_title: 'Check a message',
+    sg_check_submit: 'Check',
+    sg_field_code: 'Anonymous code',
+    sg_err_code: 'No message found for this code',
+    sg_err_empty: 'Please write your message first',
+    sg_err_failed: 'Couldn’t send. Please try again later.',
+    sg_status_open: 'Open',
+    sg_status_handled: 'Handled',
+    sg_status_archived: 'Archived',
+    sg_thread_head: '*Status: {status}*',
+    sg_from_me: '*Me* ({date})',
+    sg_from_minimon: '*Minimon* ({date})',
+    sg_truncated: '… (long message — see the portal’s suggestion box for the full text)',
+    sg_followup_submit: 'Send follow-up',
+    sg_field_followup: 'Follow-up (optional)',
+    sg_followup_done: ':white_check_mark: Follow-up sent.',
     field_leave_type: 'Leave type',
     field_leave_type_placeholder: 'Select',
     field_start_date: 'Start date',
@@ -1385,7 +1440,11 @@ function handleEvent(db: SupabaseClient, body: Record<string, any>) {
     // replyWithBalance 內部會再改用 me.language 為準。
     // 「名單」排最前面：打「按摩名單」「抽籤名單」的人要的是名單（使用者要求的關鍵字）
     // 「抽籤」要排在「按摩」前面：打「按摩抽籤」的人要的是抽籤
-    if (text.includes('名單')) {
+    if (text.includes('意見箱') || text.includes('匿名')) {
+      background(promptSuggestionBox(db, event, 'zh'))
+    } else if (/\bsuggestions?\b/.test(lower)) {
+      background(promptSuggestionBox(db, event, 'en'))
+    } else if (text.includes('名單')) {
       background(replyRoster(db, event, 'zh'))
     } else if (/\broster\b/.test(lower)) {
       background(replyRoster(db, event, 'en'))
@@ -1575,6 +1634,11 @@ async function handleInteraction(db: SupabaseClient, p: Record<string, any>) {
       return new Response('')
     }
 
+    if (action?.action_id === 'suggest_open' || action?.action_id === 'suggest_check') {
+      await callSlack('views.open', { trigger_id: p.trigger_id, view: action.action_id === 'suggest_open' ? suggestionWriteView(lang) : suggestionCheckView(lang) })
+      return new Response('')
+    }
+
     if (String(action?.action_id ?? '').startsWith('massage_')) {
       return handleMassageAction(db, me, lang, p, action)
     }
@@ -1678,6 +1742,9 @@ async function handleInteraction(db: SupabaseClient, p: Record<string, any>) {
       return json({ response_action: 'errors', errors: { reason: t('zh', 'no_account_heading') } })
     }
     const lang = normalizeLang(me.language)
+    if (p.view.callback_id === 'submit_suggestion') return await handleSuggestionSubmit(db, lang, p)
+    if (p.view.callback_id === 'check_suggestion') return await handleSuggestionCheck(db, lang, p)
+    if (p.view.callback_id === 'followup_suggestion') return await handleSuggestionFollowup(db, lang, p)
     if (p.view.callback_id === 'submit_leave') return await handleLeaveSubmit(db, me, lang, p)
     if (p.view.callback_id === 'submit_reject') return await handleRejectSubmit(db, me, lang, p)
     if (p.view.callback_id === 'submit_proxy_decline') return await handleProxyDeclineSubmit(db, me, lang, p)
@@ -2175,6 +2242,114 @@ async function notifyChannelIfToday(db: SupabaseClient, leave: LeaveRow) {
       contextLine(t(lang, wfh ? 'today_wfh_note' : 'today_leave_note')),
     ],
   })
+}
+
+// ===== 匿名意見箱（2026-12） =====
+//
+// 私訊打「意見箱」→ 兩顆按鈕：寫匿名意見、用代碼查看回覆。全部用彈出視窗，內容不會留在私訊裡。
+// 匿名：這裡只用 Slack 的身分確認「是公司同仁、有系統帳號」（resolveUser），寫進資料庫時
+// 不傳任何身分（suggestion_submit_trusted 只收內容），也不 log 任何內容或身分。
+// 匿名代碼只顯示在送出後的視窗裡（只有本人看得到，關掉就不見了）。
+
+async function promptSuggestionBox(db: SupabaseClient, event: Record<string, any>, fallbackLang: Lang) {
+  const me = await resolveUser(db, event.user)
+  const lang = me ? normalizeLang(me.language) : fallbackLang
+  if (!me) return dm(event.user, t(lang, 'no_account_text'), noAccountBlocks(lang))
+  return callSlack('chat.postMessage', {
+    channel: event.channel,
+    text: t(lang, 'sg_prompt_text'),
+    blocks: [
+      section(t(lang, 'sg_prompt_heading')),
+      { type: 'actions', elements: [
+        { type: 'button', style: 'primary', text: { type: 'plain_text', text: t(lang, 'sg_btn_write'), emoji: true }, action_id: 'suggest_open', value: 'open' },
+        { type: 'button', text: { type: 'plain_text', text: t(lang, 'sg_btn_check'), emoji: true }, action_id: 'suggest_check', value: 'check' },
+      ] },
+    ],
+  })
+}
+
+const sgTitle = (lang: Lang, key: MsgKey) => ({ type: 'plain_text', text: t(lang, key), emoji: true })
+
+function suggestionWriteView(lang: Lang) {
+  return {
+    type: 'modal', callback_id: 'submit_suggestion',
+    title: sgTitle(lang, 'sg_modal_title'), submit: sgTitle(lang, 'sg_modal_submit'), close: sgTitle(lang, 'modal_cancel'),
+    blocks: [{
+      type: 'input', block_id: 'body',
+      label: sgTitle(lang, 'sg_field_body'),
+      hint: sgTitle(lang, 'sg_field_hint'),
+      element: { type: 'plain_text_input', action_id: 'v', multiline: true, max_length: 5000 },
+    }],
+  }
+}
+
+function suggestionCheckView(lang: Lang) {
+  return {
+    type: 'modal', callback_id: 'check_suggestion',
+    title: sgTitle(lang, 'sg_check_title'), submit: sgTitle(lang, 'sg_check_submit'), close: sgTitle(lang, 'modal_cancel'),
+    blocks: [{
+      type: 'input', block_id: 'code', label: sgTitle(lang, 'sg_field_code'),
+      element: { type: 'plain_text_input', action_id: 'v', placeholder: { type: 'plain_text', text: 'XXXX-XXXX-XXXX' } },
+    }],
+  }
+}
+
+/** 送出後：視窗改成顯示匿名代碼（只有本人看得到）＋通知老闆 */
+async function handleSuggestionSubmit(db: SupabaseClient, lang: Lang, p: Record<string, any>) {
+  const body = (p.view.state.values.body?.v?.value ?? '').trim()
+  if (!body) return json({ response_action: 'errors', errors: { body: t(lang, 'sg_err_empty') } })
+  const { data, error } = await db.rpc('suggestion_submit_trusted', { p_body: body })
+  if (error || !data?.ok) return json({ response_action: 'errors', errors: { body: t(lang, 'sg_err_failed') } })
+  background(notifyBossOfSuggestion(db))
+  return json({ response_action: 'update', view: {
+    type: 'modal', title: sgTitle(lang, 'sg_modal_title'), close: sgTitle(lang, 'sg_modal_close'),
+    blocks: [section(t(lang, 'sg_done', { code: data.suggestion_code }))],
+  } })
+}
+
+function suggestionThreadView(lang: Lang, code: string, data: { status: string; messages: { sender: string; body: string; created_on: string }[] }) {
+  const day = (d: string) => String(d).slice(5, 10).replace('-', '/')
+  const clip = (s: string) => (s.length > 2800 ? s.slice(0, 2800) + t(lang, 'sg_truncated') : s)
+  const blocks: unknown[] = [section(t(lang, 'sg_thread_head', { status: t(lang, `sg_status_${data.status}` as MsgKey) }))]
+  // Slack 一個視窗最多 100 個區塊：留幾個給標題與補充欄位
+  for (const m of data.messages.slice(-40)) {
+    blocks.push(section(`${t(lang, m.sender === 'minimon' ? 'sg_from_minimon' : 'sg_from_me', { date: day(m.created_on) })}\n${clip(m.body)}`))
+  }
+  blocks.push({
+    type: 'input', block_id: 'more', optional: true, label: sgTitle(lang, 'sg_field_followup'),
+    element: { type: 'plain_text_input', action_id: 'v', multiline: true, max_length: 5000 },
+  })
+  return {
+    type: 'modal', callback_id: 'followup_suggestion', private_metadata: code,
+    title: sgTitle(lang, 'sg_check_title'), submit: sgTitle(lang, 'sg_followup_submit'), close: sgTitle(lang, 'sg_modal_close'),
+    blocks,
+  }
+}
+
+async function handleSuggestionCheck(db: SupabaseClient, lang: Lang, p: Record<string, any>) {
+  const code = (p.view.state.values.code?.v?.value ?? '').trim()
+  const { data } = await db.rpc('suggestion_view', { p_code: code })
+  if (!data) return json({ response_action: 'errors', errors: { code: t(lang, 'sg_err_code') } })
+  return json({ response_action: 'update', view: suggestionThreadView(lang, code, data) })
+}
+
+async function handleSuggestionFollowup(db: SupabaseClient, lang: Lang, p: Record<string, any>) {
+  const code = String(p.view.private_metadata ?? '')
+  const more = (p.view.state.values.more?.v?.value ?? '').trim()
+  if (!more) return new Response('')   // 沒寫補充＝只是看完了，直接關掉
+  const { data, error } = await db.rpc('suggestion_followup', { p_code: code, p_body: more })
+  if (error || !data?.ok) return json({ response_action: 'errors', errors: { more: t(lang, 'sg_err_failed') } })
+  background(notifyBossOfSuggestion(db))
+  return json({ response_action: 'update', view: {
+    type: 'modal', title: sgTitle(lang, 'sg_check_title'), close: sgTitle(lang, 'sg_modal_close'),
+    blocks: [section(t(lang, 'sg_followup_done'))],
+  } })
+}
+
+/** 私訊老闆（交給 send-slack-notification：它只發還沒通知過的，不帶任何身分） */
+async function notifyBossOfSuggestion(db: SupabaseClient) {
+  const { error } = await db.functions.invoke('send-slack-notification', { body: { type: 'suggestion_new', request_id: '-' } })
+  if (error) console.error('通知老闆失敗：', error.message)
 }
 
 // ===== 按摩預約 =====

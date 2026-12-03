@@ -29,6 +29,8 @@ psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/70_proxy_tests.sql
 psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/80_massage_transfer_tests.sql
 # 或者（另開一個資料庫，00 → 10 → 90）：20261203 首頁公告欄（19 項）
 psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/90_bulletin_tests.sql
+# 或者（另開一個資料庫，00 → 10 → 95）：20261204 匿名意見箱（29 項）
+psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/95_suggestion_tests.sql
 ```
 
 最後會列出每一項 PASS／FAIL；有任何 FAIL 會以錯誤結束。
