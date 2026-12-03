@@ -4,6 +4,10 @@
 
 只要合併新功能或修正 bug，都要在首頁公告欄的「系統更新」發一則公告，告訴大家這次新增了哪些功能、修正了哪些問題。
 
+**發之前一定要先問使用者（2026-12 使用者決定）**：先把這次的變更列成草稿清單（每一項的中英文、for 誰、新功能或修正），
+請使用者勾選哪些要公告、哪些不要，或整次都不發。沒有確認之前不要寫公告的 SQL。
+原因：有些是使用者自己發現、趁大家還沒注意到就修好的小 bug，公告出來反而讓大家一頭霧水。
+
 - 做法：每次改版附一支 migration（例如 `supabase/migrations/YYYYMMDD_release_notes_<主題>.sql`），
   `insert into public.bulletin_posts (seed_key, category, title, title_en, body, body_en, items) … on conflict (seed_key) do nothing`，
   `category` 用 `'update'`，`seed_key` 每次不一樣（例如 `release-2026-12-04-suggestion-box`）。範本見 `20261205_release_notes_suggestion_box.sql`。
