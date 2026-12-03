@@ -680,6 +680,15 @@ const T = {
     bulletin_heading: ':mega: *新公告｜{category}*\n*{title}*',
     bulletin_btn: '查看公告',
     bulletin_note: '完整內容請到系統首頁的「公告欄」查看。',
+
+    // 匿名意見箱（2026-12）：只通知「有新意見」，內容不放進 Slack
+    suggestion_new_text: '📮 意見箱收到一則新的匿名意見',
+    suggestion_new_heading: ':mailbox_with_mail: *意見箱收到一則新的匿名意見*',
+    suggestion_more_text: '📮 匿名意見有新的補充',
+    suggestion_more_heading: ':mailbox_with_mail: *一則匿名意見有新的補充*',
+    suggestion_btn: '查看並回覆',
+    suggestion_note: '內容只在系統的「意見箱」顯示；你的回覆會以 Minimon 的名義讓投稿的同仁看到。',
+    suggestion_note_no_site: '請到系統左側選單的「意見箱」查看與回覆。',
     hrreg_dm_text: 'HR 幫你登記了一筆請假，請確認',
     hrreg_dm_heading: ':memo: *HR 幫你登記了一筆請假*\n{detail}',
     hrreg_dm_note: '⚠️ 內容正確請按「確認」；有誤請按「提出修改異議」並說明。*{deadline} 前未提出異議，視同確認。*',
@@ -872,6 +881,14 @@ const T = {
     bulletin_heading: ':mega: *New announcement | {category}*\n*{title}*',
     bulletin_btn: 'Open',
     bulletin_note: 'See the full announcement on the bulletin board on the portal home page.',
+
+    suggestion_new_text: '📮 New anonymous suggestion',
+    suggestion_new_heading: ':mailbox_with_mail: *The suggestion box has a new anonymous message*',
+    suggestion_more_text: '📮 New follow-up on an anonymous suggestion',
+    suggestion_more_heading: ':mailbox_with_mail: *An anonymous suggestion has a new follow-up*',
+    suggestion_btn: 'Read and reply',
+    suggestion_note: 'The content is only shown in the portal’s suggestion box; your reply is shown to the sender as coming from Minimon.',
+    suggestion_note_no_site: 'Open “Suggestion box” in the portal’s side menu to read and reply.',
     hrreg_dm_text: 'HR filed a leave record for you — please confirm',
     hrreg_dm_heading: ':memo: *HR filed a leave record for you*\n{detail}',
     hrreg_dm_note: '⚠️ If this is correct, click “Confirm”. If not, click “Raise an objection” and explain. *If you raise no objection before {deadline}, this counts as confirmed.*',
@@ -1016,6 +1033,9 @@ function weekdayKey(day: number): MsgKey {
 //                               App 推播給所有在職同仁；之後：改寫群組那則訊息（不再推播）
 //   bulletin_delete             刪除公告（request_id = 公告 id）→ 收回群組那則訊息、刪掉檔案與公告。
 //                               只有管理員／HR／老闆能刪：這裡會用呼叫者的登入身分再確認一次
+//   suggestion_new              匿名意見箱有新意見或補充（網站、Slack 投稿後呼叫；request_id 隨便帶）→
+//                               Minimon 私訊老闆＋推播，附「查看並回覆」。不帶任何投稿人資訊，內容也不放進 Slack；
+//                               只發資料庫裡「還沒通知過」的，誰來呼叫都不會重複發
 //
 // 新增假期公告（2026-11 使用者決定）：假單一核准（含 HR 代登記）就在群組（SLACK_LEAVE_CHANNEL）
 // 發一則「誰、哪天、請多久、職務代理人」，不用等到前一天、當天的請假名單。
@@ -1076,6 +1096,7 @@ Deno.serve(async (req) => {
     if (type === 'leave_announce_update') return json({ channel: await syncAnnouncement(db, request_id, 'update') })
     if (type === 'leave_announce') return json({ channel: await syncAnnouncement(db, request_id, 'create') })
     if (type === 'bulletin_published') return json(await syncBulletin(db, request_id))
+    if (type === 'suggestion_new') return json(await notifyBossSuggestions(db))
     if (type === 'bulletin_delete') {
       if (!(await callerIsBulletinEditor(db, req))) return json({ error: '只有管理員、HR、老闆可以刪除公告' }, 403)
       return json(await deleteBulletin(db, request_id))
@@ -1289,6 +1310,33 @@ async function notifyApproved(db: ReturnType<typeof adminClient>, leave: LeaveRo
   results.channel = await announceApproved(db, leave)
 
   return results
+}
+
+// ===== 匿名意見箱（2026-12） =====
+
+async function notifyBossSuggestions(db: ReturnType<typeof adminClient>) {
+  const { data: pending, error } = await db.rpc('suggestion_claim_notifications')
+  if (error) return { error: error.message }
+  const rows = (pending ?? []) as { suggestion_id: string; is_new: boolean }[]
+  if (rows.length === 0) return { skipped: '沒有新的意見' }
+  const { data: bosses } = await db.from('users').select('id, slack_user_id, language')
+    .eq('role', 'boss').or('is_active.is.null,is_active.eq.true')
+  const recipients = toRecipients(bosses ?? [])
+  if (recipients.length === 0) return { skipped: '找不到老闆的帳號' }
+  const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
+  const results: unknown[] = []
+  for (const r of rows) {
+    const url = `/suggestions?id=${r.suggestion_id}`
+    results.push(await dmManyLocalized(recipients, (lang) => ({
+      text: t(lang, r.is_new ? 'suggestion_new_text' : 'suggestion_more_text'),
+      blocks: [
+        section(t(lang, r.is_new ? 'suggestion_new_heading' : 'suggestion_more_heading')),
+        ...(site ? [{ type: 'actions', elements: [{ type: 'button', style: 'primary', text: { type: 'plain_text', text: t(lang, 'suggestion_btn'), emoji: true }, url: `${site}${url}` }] }] : []),
+        contextLine(t(lang, site ? 'suggestion_note' : 'suggestion_note_no_site')),
+      ],
+    }), { url, tag: `suggestion-${r.suggestion_id}` }))
+  }
+  return { notified: rows.length, results }
 }
 
 // ===== 公告欄（2026-12） =====

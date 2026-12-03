@@ -10,6 +10,9 @@
 //                               App 推播給所有在職同仁；之後：改寫群組那則訊息（不再推播）
 //   bulletin_delete             刪除公告（request_id = 公告 id）→ 收回群組那則訊息、刪掉檔案與公告。
 //                               只有管理員／HR／老闆能刪：這裡會用呼叫者的登入身分再確認一次
+//   suggestion_new              匿名意見箱有新意見或補充（網站、Slack 投稿後呼叫；request_id 隨便帶）→
+//                               Minimon 私訊老闆＋推播，附「查看並回覆」。不帶任何投稿人資訊，內容也不放進 Slack；
+//                               只發資料庫裡「還沒通知過」的，誰來呼叫都不會重複發
 //
 // 新增假期公告（2026-11 使用者決定）：假單一核准（含 HR 代登記）就在群組（SLACK_LEAVE_CHANNEL）
 // 發一則「誰、哪天、請多久、職務代理人」，不用等到前一天、當天的請假名單。
@@ -75,6 +78,7 @@ Deno.serve(async (req) => {
     if (type === 'leave_announce_update') return json({ channel: await syncAnnouncement(db, request_id, 'update') })
     if (type === 'leave_announce') return json({ channel: await syncAnnouncement(db, request_id, 'create') })
     if (type === 'bulletin_published') return json(await syncBulletin(db, request_id))
+    if (type === 'suggestion_new') return json(await notifyBossSuggestions(db))
     if (type === 'bulletin_delete') {
       if (!(await callerIsBulletinEditor(db, req))) return json({ error: '只有管理員、HR、老闆可以刪除公告' }, 403)
       return json(await deleteBulletin(db, request_id))
@@ -288,6 +292,33 @@ async function notifyApproved(db: ReturnType<typeof adminClient>, leave: LeaveRo
   results.channel = await announceApproved(db, leave)
 
   return results
+}
+
+// ===== 匿名意見箱（2026-12） =====
+
+async function notifyBossSuggestions(db: ReturnType<typeof adminClient>) {
+  const { data: pending, error } = await db.rpc('suggestion_claim_notifications')
+  if (error) return { error: error.message }
+  const rows = (pending ?? []) as { suggestion_id: string; is_new: boolean }[]
+  if (rows.length === 0) return { skipped: '沒有新的意見' }
+  const { data: bosses } = await db.from('users').select('id, slack_user_id, language')
+    .eq('role', 'boss').or('is_active.is.null,is_active.eq.true')
+  const recipients = toRecipients(bosses ?? [])
+  if (recipients.length === 0) return { skipped: '找不到老闆的帳號' }
+  const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
+  const results: unknown[] = []
+  for (const r of rows) {
+    const url = `/suggestions?id=${r.suggestion_id}`
+    results.push(await dmManyLocalized(recipients, (lang) => ({
+      text: t(lang, r.is_new ? 'suggestion_new_text' : 'suggestion_more_text'),
+      blocks: [
+        section(t(lang, r.is_new ? 'suggestion_new_heading' : 'suggestion_more_heading')),
+        ...(site ? [{ type: 'actions', elements: [{ type: 'button', style: 'primary', text: { type: 'plain_text', text: t(lang, 'suggestion_btn'), emoji: true }, url: `${site}${url}` }] }] : []),
+        contextLine(t(lang, site ? 'suggestion_note' : 'suggestion_note_no_site')),
+      ],
+    }), { url, tag: `suggestion-${r.suggestion_id}` }))
+  }
+  return { notified: rows.length, results }
 }
 
 // ===== 公告欄（2026-12） =====

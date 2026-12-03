@@ -80,6 +80,15 @@ export const ReviewIcon = (props) => (
   </Icon>
 )
 
+export const MailboxIcon = (props) => (
+  <Icon {...props}>
+    <path d="M4 10a4 4 0 0 1 8 0v9H4Z" />
+    <path d="M12 19h7a1 1 0 0 0 1-1v-8a4 4 0 0 0-4-4H8" />
+    <path d="M15 6V3h3" />
+    <path d="M7 12h2" />
+  </Icon>
+)
+
 export const BenefitsIcon = (props) => (
   <Icon {...props}>
     <rect x="3.5" y="8.5" width="17" height="4" rx="1" />

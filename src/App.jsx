@@ -15,6 +15,7 @@ import Settings from './pages/Settings'
 import InstallGuide from './pages/InstallGuide'
 import Benefits from './pages/benefits/Benefits'
 import TeamLeaveStats from './pages/TeamLeaveStats'
+import SuggestionBox from './pages/SuggestionBox'
 import { useLanguage } from './context/LanguageContext'
 
 function App() {
@@ -88,6 +89,7 @@ function App() {
         <Route path="/admin/*" element={<AdminPanel userProfile={userProfile} />} />
         <Route path="/benefits/*" element={<Benefits userProfile={userProfile} />} />
         <Route path="/team-stats" element={<TeamLeaveStats userProfile={userProfile} />} />
+        <Route path="/suggestions" element={<SuggestionBox userProfile={userProfile} />} />
         <Route path="/settings" element={<Settings userProfile={userProfile} />} />
         <Route path="/install" element={<InstallGuide />} />
         <Route path="*" element={<Navigate to="/" />} />

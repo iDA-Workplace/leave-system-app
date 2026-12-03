@@ -4,12 +4,13 @@ import { supabase } from '../lib/supabase'
 import { fetchAwaitingMyScoreCount, REVIEW_TODO_EVENT } from '../lib/reviewTodo'
 import { clearPushOnLogout, refreshAppBadge, resetUnreadPushCount, syncPushSubscription } from '../lib/push'
 import { fetchMyProxyRequests, PROXY_TODO_EVENT } from '../lib/proxy'
+import { refillSuggestionTickets } from '../lib/suggestions'
 import { useTheme } from '../context/ThemeContext'
 import { useLanguage } from '../context/LanguageContext'
 import { TEAM_STATS_ROLES } from '../lib/teamStats'
 import {
   DashboardIcon, AddNoteIcon, ListIcon,
-  ReviewIcon, BenefitsIcon, AdminIcon, ChartIcon, SettingsIcon, ChevronLeftIcon, MoreIcon,
+  ReviewIcon, BenefitsIcon, MailboxIcon, AdminIcon, ChartIcon, SettingsIcon, ChevronLeftIcon, MoreIcon,
   BellIcon, SunIcon, MoonIcon, LogoutIcon, CloseIcon, SearchIcon,
 } from './icons'
 import './AppShell.css'
@@ -39,6 +40,8 @@ function buildNavItems(userProfile, t, reviewTodoCount) {
     ...(TEAM_STATS_ROLES.includes(userProfile?.role) ? [{ path: '/team-stats', label: t('nav_team_stats'), icon: ChartIcon }] : []),
     // 員工福利：按摩預約（之後的員工旅遊等也放這裡，選單才不會越長越多）
     { path: '/benefits', label: t('nav_benefits'), icon: BenefitsIcon },
+    // 匿名意見箱（2026-12）：所有人都有；老闆在裡面多一個收件匣
+    { path: '/suggestions', label: t('nav_suggestions'), icon: MailboxIcon },
   ]
 
   if (userProfile?.is_admin || userProfile?.is_finance) {
@@ -155,7 +158,10 @@ function Layout({ children, userProfile }) {
     if (!userProfile?.id) return
     syncPushSubscription()
     const onVisible = () => {
-      if (document.visibilityState === 'visible') resetUnreadPushCount().then(refreshAppBadge)
+      if (document.visibilityState !== 'visible') return
+      resetUnreadPushCount().then(refreshAppBadge)
+      // 意見箱的投稿券：每次打開、切回網站都在背景補滿（跟有沒有投稿無關，所以看不出誰投過）
+      refillSuggestionTickets().catch(() => {})
     }
     onVisible()
     document.addEventListener('visibilitychange', onVisible)
