@@ -1,0 +1,12 @@
+# 開發規則（給接手的開發者與 Claude）
+
+## 每次合併都要發「系統更新」公告（2026-12 使用者決定）
+
+只要合併新功能或修正 bug，都要在首頁公告欄的「系統更新」發一則公告，告訴大家這次新增了哪些功能、修正了哪些問題。
+
+- 做法：每次改版附一支 migration（例如 `supabase/migrations/YYYYMMDD_release_notes_<主題>.sql`），
+  `insert into public.bulletin_posts (seed_key, category, title, title_en, body, body_en, items) … on conflict (seed_key) do nothing`，
+  `category` 用 `'update'`，`seed_key` 每次不一樣（例如 `release-2026-12-04-suggestion-box`）。範本見 `20261205_release_notes_suggestion_box.sql`。
+- `items` 每一項寫中英文，並標 `audience`：`employee`（for 員工）、`admin`（for 管理員）、`boss`（for 老闆）。
+- 用一般同仁看得懂的話寫，不寫技術細節。
+- 部署步驟裡要列出這支 SQL，讓使用者在合併前執行。

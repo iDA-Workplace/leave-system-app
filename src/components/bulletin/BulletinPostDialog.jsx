@@ -94,8 +94,8 @@ export default function BulletinPostDialog({ post, userProfile, onClose, onEdit 
               {items.map((it, i) => (
                 <li key={i}>
                   <span>{(lang === 'en' && it.en) || it.zh}</span>
-                  <span className={`bb-for bb-for--${it.audience === 'admin' ? 'admin' : 'all'}`}>
-                    {t(it.audience === 'admin' ? 'bulletin_for_admin' : 'bulletin_for_employee')}
+                  <span className={`bb-for bb-for--${['admin', 'boss'].includes(it.audience) ? it.audience : 'all'}`}>
+                    {t(it.audience === 'admin' ? 'bulletin_for_admin' : it.audience === 'boss' ? 'bulletin_for_boss' : 'bulletin_for_employee')}
                   </span>
                 </li>
               ))}

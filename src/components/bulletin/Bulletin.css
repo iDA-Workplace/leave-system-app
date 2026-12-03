@@ -102,6 +102,7 @@
 .bb-items li::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sys-color-outline); }
 .bb-for { margin-left: auto; flex: none; padding: 1px 8px; border-radius: 4px; font: 600 11px/16px var(--font-family-base); }
 .bb-for--all { background: var(--sys-color-secondary-container); color: var(--sys-color-on-secondary-container); }
+.bb-for--boss { background: var(--sys-color-tertiary-container); color: var(--sys-color-on-tertiary-container, #6b4a22); }
 .bb-for--admin { background: var(--sys-color-warning-container, #fff1d6); color: var(--sys-color-on-warning-container, #8a5a00); }
 .bb-post__link { align-self: flex-start; margin-top: var(--space-150); color: var(--sys-color-primary); font: 600 14px/20px var(--font-family-base); }
 .bb-post__files { margin-top: var(--space-200); display: grid; gap: 6px; justify-items: start; }
