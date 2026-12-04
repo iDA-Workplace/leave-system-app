@@ -1445,10 +1445,32 @@ function bulletinChannels(p: BulletinRow): { channels: string[]; missing: string
   return { channels, missing }
 }
 
-/** 公告的封面圖＋附件（要一併分享到 Slack 的檔案），依顯示順序 */
+/**
+ * 內文裡夾的 GIF／圖片（2026-12）：單獨一行 `![](來源)`，來源是 https 網址或 bulletin:<路徑>。
+ * 跟網站的 src/lib/richMedia.js 同一個寫法。
+ */
+const MEDIA_LINE = /^!\[\]\((\S+)\)$/
+function mediaRefs(text: string | null | undefined): string[] {
+  return String(text ?? '').split('\n').map(l => MEDIA_LINE.exec(l.trim())?.[1]).filter((x): x is string => !!x)
+}
+function stripMediaLines(text: string | null | undefined): string {
+  return String(text ?? '').split('\n').filter(l => !MEDIA_LINE.test(l.trim())).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+/** 內文裡上傳的圖片路徑（中文、英文內文都算，不重複） */
+function inlineBulletinPaths(p: BulletinRow): string[] {
+  const out: string[] = []
+  for (const r of [...mediaRefs(p.body), ...mediaRefs(p.body_en)]) {
+    if (r.startsWith('bulletin:') && !out.includes(r.slice(9))) out.push(r.slice(9))
+  }
+  return out
+}
+
+/** 公告的封面圖＋內文的圖片＋附件（要一併分享到 Slack 的檔案），依顯示順序 */
 function bulletinFiles(p: BulletinRow): { path: string; name: string }[] {
   const out: { path: string; name: string }[] = []
-  if (p.cover_path) out.push({ path: p.cover_path, name: p.cover_path.split('/').pop()?.replace(/^\d+-/, '') || 'cover' })
+  const nameOf = (path: string) => path.split('/').pop()?.replace(/^\d+-/, '') || 'image'
+  if (p.cover_path) out.push({ path: p.cover_path, name: nameOf(p.cover_path) })
+  for (const path of inlineBulletinPaths(p)) if (!out.some(f => f.path === path)) out.push({ path, name: nameOf(path) })
   for (const a of p.attachments ?? []) if (a?.path) out.push({ path: a.path, name: a.name || a.path.split('/').pop() || 'file' })
   return out
 }
@@ -1484,7 +1506,8 @@ async function callerIsBulletinEditor(db: ReturnType<typeof adminClient>, req: R
 
 function bulletinMessage(p: BulletinRow, lang: Lang) {
   const title = (lang === 'en' && p.title_en) || p.title
-  const body = ((lang === 'en' && p.body_en) || p.body || '').replace(/\s+/g, ' ').trim()
+  const rawBody = (lang === 'en' && p.body_en) || p.body || ''
+  const body = stripMediaLines(rawBody).replace(/\s+/g, ' ').trim()
   const excerpt = body.length > 140 ? `${body.slice(0, 140)}…` : body
   const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
   // 系統更新（2026-12 使用者決定）：標題本身就是活潑的「✨ What's New in the iDA App：…」／「🛠️ What We Fixed：…」，
@@ -1494,7 +1517,7 @@ function bulletinMessage(p: BulletinRow, lang: Lang) {
     ? t(lang, 'bulletin_update_heading', { title })
     : t(lang, 'bulletin_heading', { category: t(lang, `bulletin_cat_${p.category}` as never), title }))]
   // 系統更新常常是一篇短文：整篇放進群組（保留分段），其他公告只放摘要
-  const fullBody = ((lang === 'en' && p.body_en) || p.body || '').trim()
+  const fullBody = stripMediaLines(rawBody)
   if (isUpdate && fullBody) blocks.push(section(fullBody.length > 2900 ? `${fullBody.slice(0, 2900)}…` : fullBody))
   else if (excerpt) blocks.push(section(excerpt))
   const items = Array.isArray(p.items) ? p.items : []
@@ -1512,6 +1535,10 @@ function bulletinMessage(p: BulletinRow, lang: Lang) {
     blocks.push({ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: t(lang, 'bulletin_btn'), emoji: true }, url: `${site}/?post=${p.id}` }] })
   } else {
     blocks.push(contextLine(t(lang, 'bulletin_note')))
+  }
+  // 內文裡貼的網路 GIF（例如 GIPHY）：直接顯示在公告下方；上傳的圖另外分享成檔案
+  for (const r of mediaRefs(rawBody).filter(r => /^https:\/\//i.test(r)).slice(0, 10)) {
+    blocks.push({ type: 'image', image_url: r, alt_text: 'GIF' })
   }
   return { text: isUpdate ? t(lang, 'bulletin_update_text', { title }) : t(lang, 'bulletin_text', { title }), blocks, title, excerpt }
 }
@@ -1619,7 +1646,7 @@ async function deleteBulletin(db: ReturnType<typeof adminClient>, postId: string
   if (!refs.length && post.slack_channel && post.slack_ts && !['pending', 'hold', 'posted'].includes(post.slack_ts)) {
     try { await deleteMessage(post.slack_channel, post.slack_ts) } catch (e) { console.error('收回公告訊息失敗', e) }
   }
-  const paths = [post.cover_path, ...(post.attachments ?? []).map(a => a?.path)].filter((x): x is string => !!x)
+  const paths = [post.cover_path, ...inlineBulletinPaths(post), ...(post.attachments ?? []).map(a => a?.path)].filter((x): x is string => !!x)
   if (paths.length) {
     const { error } = await db.storage.from('bulletin').remove(paths)
     if (error) console.error('刪除公告檔案失敗', error.message)

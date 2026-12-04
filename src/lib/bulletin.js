@@ -57,6 +57,9 @@ export async function bulletinFileUrl(path, seconds = 300) {
   return data?.signedUrl || null
 }
 
+/** 內文裡上傳的圖片（bulletin:<路徑>）→ 1 小時有效的連結 */
+export const resolveBulletinRef = ref => (ref.startsWith('bulletin:') ? bulletinFileUrl(ref.slice(9), 3600) : null)
+
 export async function uploadBulletinFile(postId, file) {
   const safe = file.name.replace(/[^\w.-]+/g, '_').slice(-80) || 'file'
   const path = `${postId}/${Date.now()}-${safe}`

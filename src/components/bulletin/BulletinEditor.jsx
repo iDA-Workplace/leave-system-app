@@ -4,8 +4,14 @@ import { Button, Dialog, Select, TextField, Textarea } from '../ui'
 import { useToast } from '../../context/ToastContext'
 import { useLanguage } from '../../context/LanguageContext'
 import {
-  BULLETIN_CATEGORIES, BULLETIN_MAX_FILE, announceBulletin, notifyBulletinChanged, removeBulletinFiles, uploadBulletinFile,
+  BULLETIN_CATEGORIES, BULLETIN_MAX_FILE, announceBulletin, notifyBulletinChanged, removeBulletinFiles, resolveBulletinRef,
+  uploadBulletinFile,
 } from '../../lib/bulletin'
+import { parseRich } from '../../lib/richMedia'
+import MediaInsert from '../rich/MediaInsert'
+
+/** 內文裡上傳的圖片（bulletin: 開頭）的檔案路徑 */
+const inlinePaths = text => parseRich(text).filter(p => p.type === 'img' && p.ref.startsWith('bulletin:')).map(p => p.ref.slice(9))
 
 /** datetime-local 的值 ↔ ISO（用瀏覽器的時區，同仁都在台灣） */
 const toLocalInput = iso => {
@@ -45,6 +51,13 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
   const [pendingFiles, setPendingFiles] = useState([])
   const [saving, setSaving] = useState(false)
   const [people, setPeople] = useState([])
+  const [inlineUploads, setInlineUploads] = useState([])
+  // 內文的 GIF／圖片：上傳到這則公告的資料夾
+  async function uploadInline(file) {
+    const up = await uploadBulletinFile(postId, file)
+    setInlineUploads(list => [...list, up.path])
+    return `bulletin:${up.path}`
+  }
   const [peopleQuery, setPeopleQuery] = useState('')
 
   // 「指定同仁」的名單：在職同仁（沒填 Slack ID 的標示出來、不能選）
@@ -85,6 +98,11 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
       const keptPaths = new Set(files.map(f => f.path))
       for (const f of post?.attachments || []) if (!keptPaths.has(f.path)) removed.push(f.path)
       if (post?.cover_path && !cover && !pendingCover) removed.push(post.cover_path)
+      // 內文的圖片：這次上傳了又刪掉的、原本有現在拿掉的 → 一起刪檔
+      const nowInline = new Set([...inlinePaths(form.body), ...inlinePaths(form.body_en)])
+      for (const pth of [...inlineUploads, ...inlinePaths(post?.body), ...inlinePaths(post?.body_en)]) {
+        if (!nowInline.has(pth) && !removed.includes(pth)) removed.push(pth)
+      }
 
       const row = {
         category: form.category,
@@ -204,13 +222,15 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
           )}
         </div>
         <TextField label={t('bulletin_title')} required value={form.title} maxLength={120} onChange={e => set('title', e.target.value)} />
-        <Textarea label={t('bulletin_body')} required rows={8} value={form.body} onChange={e => set('body', e.target.value)}
+        <Textarea id="bb-body" label={t('bulletin_body')} required rows={8} value={form.body} onChange={e => set('body', e.target.value)}
           helper={t('bulletin_body_hint')} />
+        <MediaInsert textareaId="bb-body" value={form.body} onChange={v => set('body', v)} upload={uploadInline} resolve={resolveBulletinRef} disabled={saving} />
 
         {showEn ? (
           <>
             <TextField label={t('bulletin_title_en')} value={form.title_en} maxLength={160} onChange={e => set('title_en', e.target.value)} />
-            <Textarea label={t('bulletin_body_en')} rows={5} value={form.body_en} onChange={e => set('body_en', e.target.value)} />
+            <Textarea id="bb-body-en" label={t('bulletin_body_en')} rows={5} value={form.body_en} onChange={e => set('body_en', e.target.value)} />
+            <MediaInsert textareaId="bb-body-en" value={form.body_en} onChange={v => set('body_en', v)} upload={uploadInline} resolve={resolveBulletinRef} disabled={saving} />
           </>
         ) : (
           <button type="button" className="bb-link bb-link--inline" onClick={() => setShowEn(true)}>＋ {t('bulletin_add_en')}</button>

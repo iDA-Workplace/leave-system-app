@@ -10,6 +10,8 @@ import {
 } from '../components/ui'
 import { useToast } from '../context/ToastContext'
 import { useLanguage } from '../context/LanguageContext'
+import RichText from '../components/rich/RichText'
+import MediaInsert from '../components/rich/MediaInsert'
 import './Review.css'
 
 const EVALUATOR_ROLES = ['supervisor', 'deputy_supervisor', 'boss']
@@ -184,6 +186,52 @@ async function fetchReviewResult(participant, department) {
   return { questions, responses, steps: Object.values(stepsMap).sort((a, b) => a.step_order - b.step_order) }
 }
 
+// ---- 文字裡的 GIF（2026-12）：自評、舉例、主管評語、總評都可以插 GIF ----
+// 存在 review-media 儲存空間的「<參與者編號>/…」底下：看得到那份考核的人才看得到
+const REVIEW_GIF_MAX = 5 * 1024 * 1024
+
+/** rv:<路徑> → 1 小時有效的連結（函式固定不變，圖片才不會一直重抓） */
+const resolveReviewRef = async ref => {
+  if (!ref.startsWith('rv:')) return null
+  const { data } = await supabase.storage.from('review-media').createSignedUrl(ref.slice(3), 3600)
+  return data?.signedUrl || null
+}
+
+async function uploadReviewGif(participantId, file) {
+  const path = `${participantId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.gif`
+  const { error } = await supabase.storage.from('review-media').upload(path, file, { contentType: 'image/gif' })
+  if (error) throw new Error(error.message)
+  return `rv:${path}`
+}
+
+/** 文字框＋「＋ GIF」 */
+function ReviewTextarea({ id, participantId, value, onChange, ...props }) {
+  return (
+    <>
+      <Textarea id={id} value={value} onChange={e => onChange(e.target.value)} {...props} />
+      <MediaInsert textareaId={id} value={value} onChange={onChange} upload={file => uploadReviewGif(participantId, file)}
+        resolve={resolveReviewRef} gifOnly maxBytes={REVIEW_GIF_MAX} />
+    </>
+  )
+}
+
+/** 回答：文字題可能夾 GIF；分數題照原樣 */
+function ReviewAnswer({ value }) {
+  if (typeof value === 'string') return <RichText text={value} resolve={resolveReviewRef} />
+  return <div>{value ?? '—'}</div>
+}
+
+function ExampleNote({ text }) {
+  const { t } = useLanguage()
+  if (!text) return null
+  return (
+    <div className="review-result-box__note">
+      {t('review_example_note', { text: '' })}
+      <RichText text={text} resolve={resolveReviewRef} />
+    </div>
+  )
+}
+
 // 考核結果 modal 的內容（員工看自己的、主管／老闆看部屬的，版面一致）
 function ReviewResultBody({ questions, responses, steps, finalScore, selfLabel }) {
   const { t } = useLanguage()
@@ -196,14 +244,14 @@ function ReviewResultBody({ questions, responses, steps, finalScore, selfLabel }
           <div className="review-result-question__title">{i + 1}. {q.question_text}</div>
           <div className="review-result-box">
             <div className="review-result-box__label">{label}</div>
-            <div>{responses[q.id]?.answer ?? '—'}</div>
-            {responses[q.id]?.example_note && <div className="review-result-box__note">{t('review_example_note', { text: responses[q.id].example_note })}</div>}
+            <ReviewAnswer value={responses[q.id]?.answer} />
+            <ExampleNote text={responses[q.id]?.example_note} />
           </div>
           {steps.map(step => step.answers[q.id] && (
             <div key={step.step_order} className="review-result-box review-result-box--eval">
               <div className="review-result-box__label review-result-box__label--eval">{t('review_evaluator_score', { name: stepName(step) })}</div>
-              <div>{step.answers[q.id].answer ?? '—'}</div>
-              {step.answers[q.id].example_note && <div className="review-result-box__note">{t('review_example_note', { text: step.answers[q.id].example_note })}</div>}
+              <ReviewAnswer value={step.answers[q.id].answer} />
+              <ExampleNote text={step.answers[q.id].example_note} />
             </div>
           ))}
         </div>
@@ -212,7 +260,7 @@ function ReviewResultBody({ questions, responses, steps, finalScore, selfLabel }
         <div key={step.step_order} className="review-overall">
           <div className="review-overall__title">{t('review_evaluator_overall', { name: stepName(step) })}</div>
           <div className="review-overall__score">{t('review_overall_score_prefix')}<strong>{step.overall_score ?? '—'}</strong></div>
-          {step.overall_comment && <div className="review-overall__comment">{step.overall_comment}</div>}
+          {step.overall_comment && <RichText className="review-overall__comment" text={step.overall_comment} resolve={resolveReviewRef} />}
         </div>
       ))}
       {finalScore != null && (
@@ -534,17 +582,19 @@ function EmployeeReviewSection({ userProfile }) {
             <div key={q.id} className="review-question">
               <label className="review-question__label">{i + 1}. {q.question_text} <span className="review-required">*</span></label>
               {q.question_type === 'text' ? (
-                <Textarea
+                <ReviewTextarea
+                  id={`rv-self-${q.id}`} participantId={assessModal.id}
                   value={assessResponses[q.id]?.answer || ''}
-                  onChange={e => setAssessResponses(p => ({ ...p, [q.id]: { ...p[q.id], answer: e.target.value } }))}
+                  onChange={v => setAssessResponses(p => ({ ...p, [q.id]: { ...p[q.id], answer: v } }))}
                   rows={4} placeholder={t('review_fill_placeholder')}
                 />
               ) : (
                 <>
                   <ScoreButtons min={q.score_min} max={q.score_max} value={assessResponses[q.id]?.answer} onChange={v => setAssessResponses(p => ({ ...p, [q.id]: { ...p[q.id], answer: v } }))} />
-                  <Textarea
+                  <ReviewTextarea
+                    id={`rv-self-note-${q.id}`} participantId={assessModal.id}
                     value={assessResponses[q.id]?.example_note || ''}
-                    onChange={e => setAssessResponses(p => ({ ...p, [q.id]: { ...p[q.id], example_note: e.target.value } }))}
+                    onChange={v => setAssessResponses(p => ({ ...p, [q.id]: { ...p[q.id], example_note: v } }))}
                     rows={2} placeholder={t('review_example_placeholder')}
                   />
                 </>
@@ -953,25 +1003,25 @@ function TeamReviewManagement({ userProfile, isBoss, onScored }) {
               <div className="review-question__title">{i + 1}. {q.question_text}</div>
               <div className="review-result-box">
                 <div className="review-result-box__label">{t('review_self_employee')}</div>
-                <div>{responses[q.id]?.answer ?? '—'}</div>
-                {responses[q.id]?.example_note && <div className="review-result-box__note">{t('review_example_note', { text: responses[q.id].example_note })}</div>}
+                <ReviewAnswer value={responses[q.id]?.answer} />
+                <ExampleNote text={responses[q.id]?.example_note} />
               </div>
               {priorSteps.map(step => step.answers[q.id] && (
                 <div key={step.step_order} className="review-result-box review-result-box--eval">
                   <div className="review-result-box__label review-result-box__label--eval">{t('review_evaluator_score', { name: step.evaluator_name || t('adminflows_step', { n: step.step_order }) })}</div>
-                  <div>{step.answers[q.id].answer ?? '—'}</div>
-                  {step.answers[q.id].example_note && <div className="review-result-box__note">{t('review_example_note', { text: step.answers[q.id].example_note })}</div>}
+                  <ReviewAnswer value={step.answers[q.id].answer} />
+                  <ExampleNote text={step.answers[q.id].example_note} />
                 </div>
               ))}
               {readOnly ? null : (
                 <>
                   <label className="review-question__label">{t('review_my_score')} <span className="review-required">*</span></label>
                   {q.question_type === 'text' ? (
-                    <Textarea value={evalResponses[q.id]?.answer || ''} onChange={e => setEvalResponses(p => ({ ...p, [q.id]: { ...p[q.id], answer: e.target.value } }))} rows={3} placeholder={t('review_comment_placeholder')} />
+                    <ReviewTextarea id={`rv-eval-${q.id}`} participantId={selected.id} value={evalResponses[q.id]?.answer || ''} onChange={v => setEvalResponses(p => ({ ...p, [q.id]: { ...p[q.id], answer: v } }))} rows={3} placeholder={t('review_comment_placeholder')} />
                   ) : (
                     <>
                       <ScoreButtons min={q.score_min} max={q.score_max} value={evalResponses[q.id]?.answer} onChange={v => setEvalResponses(p => ({ ...p, [q.id]: { ...p[q.id], answer: v } }))} />
-                      <Textarea value={evalResponses[q.id]?.example_note || ''} onChange={e => setEvalResponses(p => ({ ...p, [q.id]: { ...p[q.id], example_note: e.target.value } }))} rows={2} placeholder={t('review_example_placeholder')} />
+                      <ReviewTextarea id={`rv-eval-note-${q.id}`} participantId={selected.id} value={evalResponses[q.id]?.example_note || ''} onChange={v => setEvalResponses(p => ({ ...p, [q.id]: { ...p[q.id], example_note: v } }))} rows={2} placeholder={t('review_example_placeholder')} />
                     </>
                   )}
                 </>
@@ -985,7 +1035,7 @@ function TeamReviewManagement({ userProfile, isBoss, onScored }) {
               priorSteps.filter(s => s.step_order === selected.current_step || s.overall_score != null).map(step => (
                 <div key={step.step_order}>
                   <div className="review-overall__score">{t('review_overall_step_total', { name: step.evaluator_name || t('adminflows_step', { n: step.step_order }) })}<strong>{step.overall_score ?? '—'}</strong></div>
-                  {step.overall_comment && <div className="review-overall__comment">{step.overall_comment}</div>}
+                  {step.overall_comment && <RichText className="review-overall__comment" text={step.overall_comment} resolve={resolveReviewRef} />}
                 </div>
               ))
             ) : (
@@ -994,7 +1044,7 @@ function TeamReviewManagement({ userProfile, isBoss, onScored }) {
                   <label className="review-question__label">{t('review_overall_score_label')}<span className="review-required">*</span></label>
                   <ScoreButtons min={1} max={10} value={overallScore} onChange={setOverallScore} />
                 </div>
-                <Textarea label={t('review_overall_comment')} required value={overallComment} onChange={e => setOverallComment(e.target.value)} rows={4} placeholder={t('review_overall_comment_placeholder')} />
+                <ReviewTextarea id="rv-overall" participantId={selected.id} label={t('review_overall_comment')} required value={overallComment} onChange={setOverallComment} rows={4} placeholder={t('review_overall_comment_placeholder')} />
               </>
             )}
           </div>

@@ -141,6 +141,7 @@ const T = {
     sg_from_me: '*我*（{date}）',
     sg_from_minimon: '*Minimon*（{date}）',
     sg_truncated: '…（內容較長，完整內容請到系統的「意見箱」查看）',
+    sg_has_gif: '_（這則有附 GIF，請到系統的「意見箱」查看）_',
     sg_followup_submit: '送出補充',
     sg_field_followup: '補充（選填）',
     sg_followup_done: ':white_check_mark: 已送出補充。',
@@ -349,6 +350,7 @@ const T = {
     sg_from_me: '*Me* ({date})',
     sg_from_minimon: '*Minimon* ({date})',
     sg_truncated: '… (long message — see the portal’s suggestion box for the full text)',
+    sg_has_gif: '_(This message includes a GIF — open the portal’s suggestion box to see it.)_',
     sg_followup_submit: 'Send follow-up',
     sg_field_followup: 'Follow-up (optional)',
     sg_followup_done: ':white_check_mark: Follow-up sent.',
@@ -2313,7 +2315,12 @@ function suggestionThreadView(lang: Lang, code: string, data: { status: string; 
   const blocks: unknown[] = [section(t(lang, 'sg_thread_head', { status: t(lang, `sg_status_${data.status}` as MsgKey) }))]
   // Slack 一個視窗最多 100 個區塊：留幾個給標題與補充欄位
   for (const m of data.messages.slice(-40)) {
-    blocks.push(section(`${t(lang, m.sender === 'minimon' ? 'sg_from_minimon' : 'sg_from_me', { date: day(m.created_on) })}\n${clip(m.body)}`))
+    // 內文裡的 GIF（自成一行的 ![](…)）Slack 視窗顯示不了：拿掉，改成一行提示
+    const isGif = (l: string) => /^!\[\]\(\S+\)$/.test(l.trim())
+    const lines = String(m.body).split('\n')
+    const text = lines.filter(l => !isGif(l)).join('\n').trim()
+    const gif = lines.some(isGif)
+    blocks.push(section(`${t(lang, m.sender === 'minimon' ? 'sg_from_minimon' : 'sg_from_me', { date: day(m.created_on) })}\n${clip(text)}${gif ? `\n${t(lang, 'sg_has_gif')}` : ''}`))
   }
   blocks.push({
     type: 'input', block_id: 'more', optional: true, label: sgTitle(lang, 'sg_field_followup'),

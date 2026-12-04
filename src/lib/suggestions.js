@@ -42,6 +42,13 @@ export async function refillSuggestionTickets() {
   if (!error && Array.isArray(data)) writeList(TICKETS_KEY, [...readList(TICKETS_KEY), ...data])
 }
 
+/** 看一張券但不用掉（上傳 GIF 時證明是同仁；投稿時才交出去） */
+async function peekTicket() {
+  let list = readList(TICKETS_KEY)
+  if (list.length === 0) { await refillSuggestionTickets(); list = readList(TICKETS_KEY) }
+  return list[0] || null
+}
+
 async function takeTicket() {
   let list = readList(TICKETS_KEY)
   // 一次投很多則、券用完了：這時才當場補（張數不限）
@@ -122,4 +129,52 @@ export async function setSuggestionStatus(id, status) {
   const { data, error } = await supabase.rpc('suggestion_set_status', { p_id: id, p_status: status })
   if (error) throw new Error(error.message)
   if (!data?.ok) throw new Error(data?.code || 'failed')
+}
+
+// ---- 文字裡的 GIF（2026-12）：加密存起來，只能透過 suggestion-box 讀 ----
+
+export const SUGGESTION_GIF_MAX = 5 * 1024 * 1024
+
+/** 已經拿到的 GIF（sg:<編號> → 瀏覽器內的網址）。自己剛上傳的直接用本機檔案，不用再下載 */
+const gifCache = new Map()
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader()
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''))
+    r.onerror = () => reject(new Error('read_failed'))
+    r.readAsDataURL(file)
+  })
+}
+
+/**
+ * 上傳一張 GIF，回傳 'sg:<編號>'。
+ *   as: 'write'（寫新意見：用投稿券）、'followup'（補充：用匿名代碼，帶 code）、'boss'（老闆回覆：登入身分）
+ */
+export async function uploadSuggestionGif(file, { as, code } = {}) {
+  const data = await fileToBase64(file)
+  let res
+  if (as === 'boss') {
+    res = await callAsMe({ action: 'upload', data })
+  } else {
+    const proof = as === 'followup' ? { code } : { ticket: await peekTicket() }
+    if (!proof.code && !proof.ticket) throw new Error('no_ticket')
+    res = await callAnon({ action: 'upload', data, ...proof })
+    if (!res?.ok) throw new Error(res?.code || 'failed')
+  }
+  gifCache.set(res.ref, URL.createObjectURL(file))
+  return res.ref
+}
+
+/** sg:<編號> → 可以顯示的網址。投稿人帶自己的代碼；老闆不用帶 */
+export async function suggestionGifUrl(ref, { code } = {}) {
+  if (!ref.startsWith('sg:')) return null
+  if (gifCache.has(ref)) return gifCache.get(ref)
+  const payload = { action: 'media', id: ref.slice(3), ...(code ? { code } : {}) }
+  const res = code ? await callAnon(payload) : await callAsMe(payload)
+  if (!res?.ok) return null
+  const bytes = Uint8Array.from(atob(res.data), c => c.charCodeAt(0))
+  const url = URL.createObjectURL(new Blob([bytes], { type: res.type || 'image/gif' }))
+  gifCache.set(ref, url)
+  return url
 }

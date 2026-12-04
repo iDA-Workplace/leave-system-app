@@ -4,9 +4,12 @@ import { Button, Card, PageHeader, Skeleton, Tabs, TextField, Textarea } from '.
 import { useToast } from '../context/ToastContext'
 import { useLanguage } from '../context/LanguageContext'
 import {
-  SUGGESTION_MAX, fetchInbox, followUpSuggestion, forgetCode, rememberCode, replyAsMinimon, savedCodes,
-  setSuggestionStatus, submitSuggestion, viewSuggestion,
+  SUGGESTION_GIF_MAX, SUGGESTION_MAX, fetchInbox, followUpSuggestion, forgetCode, rememberCode, replyAsMinimon, savedCodes,
+  setSuggestionStatus, submitSuggestion, suggestionGifUrl, uploadSuggestionGif, viewSuggestion,
 } from '../lib/suggestions'
+import { stripMedia } from '../lib/richMedia'
+import RichText from '../components/rich/RichText'
+import MediaInsert from '../components/rich/MediaInsert'
 import './SuggestionBox.css'
 
 /**
@@ -16,13 +19,32 @@ import './SuggestionBox.css'
  * 老闆：多一個「收件匣」，以 Minimon 的名義回覆、標記已處理／封存。管理員、HR 看不到任何內容。
  */
 
+// 文字裡的 GIF（2026-12）：只收上傳的 GIF，加密存起來。不能貼網路圖片的網址、也不顯示：
+// 讀的人的瀏覽器會去對方的伺服器抓圖，對方就拿得到讀的人的 IP，可能藉此認出投稿的同仁。
+// 讀取／上傳的函式要固定不變（每次畫面更新都換新的，圖片會一直重抓），所以照代碼存起來重複用
+const bossGif = ref => suggestionGifUrl(ref)
+const bossUpload = file => uploadSuggestionGif(file, { as: 'boss' })
+const writeUpload = file => uploadSuggestionGif(file, { as: 'write' })
+const byCode = new Map()
+function codeFns(code) {
+  if (!byCode.has(code)) {
+    byCode.set(code, {
+      resolve: ref => suggestionGifUrl(ref, { code }),
+      upload: file => uploadSuggestionGif(file, { as: 'followup', code }),
+    })
+  }
+  return byCode.get(code)
+}
+// 寫新意見時：剛上傳的 GIF 還在這台裝置上，直接顯示（還沒有代碼，也不需要）
+const writePreview = ref => suggestionGifUrl(ref)
+
 const fmtDay = (d, lang) => {
   if (!d) return ''
   const [y, m, day] = String(d).slice(0, 10).split('-').map(Number)
   return lang === 'en' ? `${m}/${day}/${y}` : `${y}/${m}/${day}`
 }
 
-function Thread({ messages, lang, t, mine }) {
+function Thread({ messages, lang, t, mine, resolve }) {
   return (
     <div className="sb-thread">
       {messages.map((m, i) => (
@@ -31,7 +53,7 @@ function Thread({ messages, lang, t, mine }) {
             {m.sender === 'minimon' ? t('suggest_from_minimon') : (mine ? t('suggest_from_me') : t('suggest_from_anon'))}
             <span>{fmtDay(m.created_on, lang)}</span>
           </div>
-          <div className="sb-msg__body">{m.body}</div>
+          <RichText className="sb-msg__body" text={m.body} resolve={resolve} allowExternal={false} />
         </div>
       ))}
     </div>
@@ -83,8 +105,10 @@ function MySuggestion({ code, onForget }) {
       </div>
       {data && (
         <>
-          <Thread messages={data.messages} lang={lang} t={t} mine />
-          <Textarea label={t('suggest_followup')} rows={3} maxLength={SUGGESTION_MAX} value={more} onChange={e => setMore(e.target.value)} />
+          <Thread messages={data.messages} lang={lang} t={t} mine resolve={codeFns(code).resolve} />
+          <Textarea id={`sb-more-${code}`} label={t('suggest_followup')} rows={3} maxLength={SUGGESTION_MAX} value={more} onChange={e => setMore(e.target.value)} />
+          <MediaInsert textareaId={`sb-more-${code}`} value={more} onChange={setMore} upload={codeFns(code).upload} resolve={codeFns(code).resolve}
+            gifOnly allowUrl={false} maxBytes={SUGGESTION_GIF_MAX} disabled={busy} />
           <div className="sb-actions">
             <Button size="sm" variant="outlined" loading={busy} disabled={!more.trim()} onClick={send}>{t('suggest_followup_send')}</Button>
           </div>
@@ -160,6 +184,7 @@ function WriteView() {
       ) : (
         <Card>
           <Textarea
+            id="sb-body"
             label={t('suggest_body')}
             rows={9}
             maxLength={SUGGESTION_MAX}
@@ -168,6 +193,8 @@ function WriteView() {
             placeholder={t('suggest_placeholder')}
             helper={t('suggest_count', { n: body.length, max: SUGGESTION_MAX })}
           />
+          <MediaInsert textareaId="sb-body" value={body} onChange={setBody} upload={writeUpload} resolve={writePreview}
+            gifOnly allowUrl={false} maxBytes={SUGGESTION_GIF_MAX} disabled={busy} />
           <div className="sb-actions">
             <Button loading={busy} onClick={submit}>{t('suggest_submit')}</Button>
           </div>
@@ -254,7 +281,7 @@ function InboxView() {
                   {waiting && s.status === 'open' && <span className="sb-dot" aria-label={t('suggest_waiting')} />}
                   <span className="sb-date">{fmtDay(s.created_on, lang)}</span>
                 </span>
-                <span className="sb-item__text">{first?.body}</span>
+                <span className="sb-item__text">{first ? (stripMedia(first.body) || '🖼️ GIF') : ''}</span>
               </button>
             )
           })}
@@ -271,9 +298,11 @@ function InboxView() {
                   {current.status !== 'open' && <Button size="sm" variant="text" onClick={() => changeStatus('open')}>{t('suggest_reopen')}</Button>}
                 </span>
               </div>
-              <Thread messages={current.messages} lang={lang} t={t} />
-              <Textarea label={t('suggest_reply_label')} rows={4} maxLength={SUGGESTION_MAX} value={reply} onChange={e => setReply(e.target.value)}
+              <Thread messages={current.messages} lang={lang} t={t} resolve={bossGif} />
+              <Textarea id="sb-reply" label={t('suggest_reply_label')} rows={4} maxLength={SUGGESTION_MAX} value={reply} onChange={e => setReply(e.target.value)}
                 helper={t('suggest_reply_hint')} />
+              <MediaInsert textareaId="sb-reply" value={reply} onChange={setReply} upload={bossUpload} resolve={bossGif}
+                gifOnly allowUrl={false} maxBytes={SUGGESTION_GIF_MAX} disabled={busy} />
               <div className="sb-actions">
                 <Button loading={busy} disabled={!reply.trim()} onClick={sendReply}>{t('suggest_reply_send')}</Button>
               </div>
