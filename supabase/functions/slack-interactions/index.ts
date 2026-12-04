@@ -2248,7 +2248,7 @@ async function notifyChannelIfToday(db: SupabaseClient, leave: LeaveRow) {
 //
 // 私訊打「意見箱」→ 兩顆按鈕：寫匿名意見、用代碼查看回覆。全部用彈出視窗，內容不會留在私訊裡。
 // 匿名：這裡只用 Slack 的身分確認「是公司同仁、有系統帳號」（resolveUser），寫進資料庫時
-// 不傳任何身分（suggestion_submit_trusted 只收內容），也不 log 任何內容或身分。
+// 不傳任何身分，也不 log 任何內容或身分。內容一律交給 suggestion-box 加密後才存（2026-12）。
 // 匿名代碼只顯示在送出後的視窗裡（只有本人看得到，關掉就不見了）。
 
 async function promptSuggestionBox(db: SupabaseClient, event: Record<string, any>, fallbackLang: Lang) {
@@ -2298,9 +2298,9 @@ function suggestionCheckView(lang: Lang) {
 async function handleSuggestionSubmit(db: SupabaseClient, lang: Lang, p: Record<string, any>) {
   const body = (p.view.state.values.body?.v?.value ?? '').trim()
   if (!body) return json({ response_action: 'errors', errors: { body: t(lang, 'sg_err_empty') } })
-  const { data, error } = await db.rpc('suggestion_submit_trusted', { p_body: body })
+  // 內容加密（2026-12）：交給 suggestion-box 加密後再存；通知老闆也由它處理
+  const { data, error } = await db.functions.invoke('suggestion-box', { body: { action: 'submit_trusted', body } })
   if (error || !data?.ok) return json({ response_action: 'errors', errors: { body: t(lang, 'sg_err_failed') } })
-  background(notifyBossOfSuggestion(db))
   return json({ response_action: 'update', view: {
     type: 'modal', title: sgTitle(lang, 'sg_modal_title'), close: sgTitle(lang, 'sg_modal_close'),
     blocks: [section(t(lang, 'sg_done', { code: data.suggestion_code }))],
@@ -2328,28 +2328,21 @@ function suggestionThreadView(lang: Lang, code: string, data: { status: string; 
 
 async function handleSuggestionCheck(db: SupabaseClient, lang: Lang, p: Record<string, any>) {
   const code = (p.view.state.values.code?.v?.value ?? '').trim()
-  const { data } = await db.rpc('suggestion_view', { p_code: code })
-  if (!data) return json({ response_action: 'errors', errors: { code: t(lang, 'sg_err_code') } })
-  return json({ response_action: 'update', view: suggestionThreadView(lang, code, data) })
+  const { data } = await db.functions.invoke('suggestion-box', { body: { action: 'view', code } })
+  if (!data?.view) return json({ response_action: 'errors', errors: { code: t(lang, 'sg_err_code') } })
+  return json({ response_action: 'update', view: suggestionThreadView(lang, code, data.view) })
 }
 
 async function handleSuggestionFollowup(db: SupabaseClient, lang: Lang, p: Record<string, any>) {
   const code = String(p.view.private_metadata ?? '')
   const more = (p.view.state.values.more?.v?.value ?? '').trim()
   if (!more) return new Response('')   // 沒寫補充＝只是看完了，直接關掉
-  const { data, error } = await db.rpc('suggestion_followup', { p_code: code, p_body: more })
+  const { data, error } = await db.functions.invoke('suggestion-box', { body: { action: 'followup', code, body: more } })
   if (error || !data?.ok) return json({ response_action: 'errors', errors: { more: t(lang, 'sg_err_failed') } })
-  background(notifyBossOfSuggestion(db))
   return json({ response_action: 'update', view: {
     type: 'modal', title: sgTitle(lang, 'sg_check_title'), close: sgTitle(lang, 'sg_modal_close'),
     blocks: [section(t(lang, 'sg_followup_done'))],
   } })
-}
-
-/** 私訊老闆（交給 send-slack-notification：它只發還沒通知過的，不帶任何身分） */
-async function notifyBossOfSuggestion(db: SupabaseClient) {
-  const { error } = await db.functions.invoke('send-slack-notification', { body: { type: 'suggestion_new', request_id: '-' } })
-  if (error) console.error('通知老闆失敗：', error.message)
 }
 
 // ===== 按摩預約 =====

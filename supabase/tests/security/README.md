@@ -31,6 +31,8 @@ psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/80_massage_transfer_t
 psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/90_bulletin_tests.sql
 # 或者（另開一個資料庫，00 → 10 → 95）：20261204 匿名意見箱（29 項）
 psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/95_suggestion_tests.sql
+# 接著跑（00 → 10 → 95 → 96）：20261207 意見箱內容加密後，網站不能直接碰內容（9 項）
+psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/96_suggestion_encryption_tests.sql
 ```
 
 最後會列出每一項 PASS／FAIL；有任何 FAIL 會以錯誤結束。

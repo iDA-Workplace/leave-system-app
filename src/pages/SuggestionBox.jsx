@@ -199,7 +199,7 @@ function InboxView() {
 
   useEffect(() => {
     let alive = true
-    fetchInbox().then(d => { if (alive) setItems(d) })
+    fetchInbox().then(d => { if (alive) setItems(d) }).catch(() => { if (alive) setItems([]) })
     return () => { alive = false }
   }, [tick])
 
