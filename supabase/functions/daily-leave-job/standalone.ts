@@ -401,7 +401,7 @@ async function callSlackForm(method: string, params: Record<string, string>): Pr
  * Minimon 的訊息，裡面是這些檔案（圖片直接預覽、文件顯示成檔案卡片）。
  * 需要 Slack App 的 files:write 權限。回傳每個檔案在 Slack 的 id（刪除時用）。
  */
-async function shareFiles(channel: string, files: { name: string; data: Uint8Array }[]): Promise<string[]> {
+async function shareFiles(channel: string, files: { name: string; data: Uint8Array }[], threadTs?: string): Promise<string[]> {
   const ids: string[] = []
   for (const f of files) {
     const up = await callSlackForm('files.getUploadURLExternal', { filename: f.name, length: String(f.data.byteLength) })
@@ -413,6 +413,7 @@ async function shareFiles(channel: string, files: { name: string; data: Uint8Arr
     await callSlackForm('files.completeUploadExternal', {
       files: JSON.stringify(ids.map((id, i) => ({ id, title: files[i].name }))),
       channel_id: channel,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
     })
   }
   return ids
@@ -443,9 +444,12 @@ async function deleteMessage(channel: string, ts: string) {
   }
 }
 
-/** 發到頻道。channel 傳頻道 ID（C 開頭）。 */
-function postToChannel(channel: string, text: string, blocks?: unknown[]) {
-  return callSlack('chat.postMessage', { channel, text, blocks, unfurl_links: false })
+/** 發到頻道。channel 傳頻道 ID（C 開頭）。thread 有給的話，回覆在那則訊息的討論串（broadcast＝同時發到頻道）。 */
+function postToChannel(channel: string, text: string, blocks?: unknown[], thread?: { ts: string; broadcast?: boolean }) {
+  return callSlack('chat.postMessage', {
+    channel, text, blocks, unfurl_links: false,
+    ...(thread ? { thread_ts: thread.ts, reply_broadcast: !!thread.broadcast } : {}),
+  })
 }
 
 /**
@@ -655,6 +659,27 @@ const T = {
     bulletin_for_employee: 'for 員工',
     bulletin_for_admin: 'for 管理員',
     bulletin_for_boss: 'for 老闆',
+    reminder_event_heading: '⏰ *活動提醒：{title}*',
+    reminder_other_heading: '🔔 *提醒：{title}*',
+    reminder_event_text: '⏰ 活動提醒：{title}',
+    reminder_other_text: '🔔 提醒：{title}',
+    reminder_when: '🗓️ {when}',
+    reminder_where: '📍 {where}',
+    reminder_preview_text: '請確認明天要發的提醒：{title}',
+    reminder_preview_heading: '📝 *{when}* 會在 {channels} 發這則提醒，請確認：',
+    reminder_preview_heading_none: '📝 *{when}* 要發這則提醒（這則公告不發到 Slack，只會推播到 App），請確認：',
+    reminder_preview_thread: '（回覆在原公告的討論串）',
+    reminder_preview_thread_broadcast: '（回覆在原公告的討論串，並同時發到頻道）',
+    reminder_btn_confirm: '✅ 確認發送',
+    reminder_btn_edit: '✏️ 到系統修改',
+    reminder_btn_skip: '這次不發',
+    reminder_preview_note: '沒按確認的話，時間到不會發出。',
+    reminder_status_confirmed: '✅ 已確認，{when} 會發出。',
+    reminder_status_skipped: '🚫 這次不發。',
+    reminder_status_expired: '⌛ 時間到了還沒確認，這次提醒沒有發出。',
+    reminder_status_sent: '📣 已經發出了。',
+    reminder_status_changed: '✏️ 這次提醒或公告的內容改了，會再私訊新的預覽給你確認。',
+    reminder_status_cancelled: '🗑️ 公告已刪除，這次提醒取消。',
 
     // 匿名意見箱（2026-12）：只通知「有新意見」，內容不放進 Slack
     suggestion_new_text: '📮 意見箱收到一則新的匿名意見',
@@ -863,6 +888,27 @@ const T = {
     bulletin_for_employee: 'for employees',
     bulletin_for_admin: 'for admins',
     bulletin_for_boss: 'for the boss',
+    reminder_event_heading: '⏰ *Event reminder: {title}*',
+    reminder_other_heading: '🔔 *Reminder: {title}*',
+    reminder_event_text: '⏰ Event reminder: {title}',
+    reminder_other_text: '🔔 Reminder: {title}',
+    reminder_when: '🗓️ {when}',
+    reminder_where: '📍 {where}',
+    reminder_preview_text: 'Please confirm tomorrow’s reminder: {title}',
+    reminder_preview_heading: '📝 This reminder will go to {channels} at *{when}*. Please confirm:',
+    reminder_preview_heading_none: '📝 This reminder is scheduled for *{when}* (this announcement isn’t posted to Slack, so it will only go out as an app notification). Please confirm:',
+    reminder_preview_thread: '(as a reply in the original announcement’s thread)',
+    reminder_preview_thread_broadcast: '(as a reply in the original thread, also sent to the channel)',
+    reminder_btn_confirm: '✅ Confirm',
+    reminder_btn_edit: '✏️ Edit in the portal',
+    reminder_btn_skip: 'Don’t send',
+    reminder_preview_note: 'If you don’t confirm, it won’t be sent.',
+    reminder_status_confirmed: '✅ Confirmed. It will go out at {when}.',
+    reminder_status_skipped: '🚫 This reminder won’t be sent.',
+    reminder_status_expired: '⌛ It wasn’t confirmed in time, so this reminder wasn’t sent.',
+    reminder_status_sent: '📣 Sent.',
+    reminder_status_changed: '✏️ The reminder or announcement changed. You’ll get a new preview to confirm.',
+    reminder_status_cancelled: '🗑️ The announcement was deleted, so this reminder is cancelled.',
 
     suggestion_new_text: '📮 New anonymous suggestion',
     suggestion_new_heading: ':mailbox_with_mail: *The suggestion box has a new anonymous message*',

@@ -50,7 +50,7 @@ async function callSlackForm(method: string, params: Record<string, string>): Pr
  * Minimon 的訊息，裡面是這些檔案（圖片直接預覽、文件顯示成檔案卡片）。
  * 需要 Slack App 的 files:write 權限。回傳每個檔案在 Slack 的 id（刪除時用）。
  */
-export async function shareFiles(channel: string, files: { name: string; data: Uint8Array }[]): Promise<string[]> {
+export async function shareFiles(channel: string, files: { name: string; data: Uint8Array }[], threadTs?: string): Promise<string[]> {
   const ids: string[] = []
   for (const f of files) {
     const up = await callSlackForm('files.getUploadURLExternal', { filename: f.name, length: String(f.data.byteLength) })
@@ -62,6 +62,7 @@ export async function shareFiles(channel: string, files: { name: string; data: U
     await callSlackForm('files.completeUploadExternal', {
       files: JSON.stringify(ids.map((id, i) => ({ id, title: files[i].name }))),
       channel_id: channel,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
     })
   }
   return ids
@@ -92,9 +93,12 @@ export async function deleteMessage(channel: string, ts: string) {
   }
 }
 
-/** 發到頻道。channel 傳頻道 ID（C 開頭）。 */
-export function postToChannel(channel: string, text: string, blocks?: unknown[]) {
-  return callSlack('chat.postMessage', { channel, text, blocks, unfurl_links: false })
+/** 發到頻道。channel 傳頻道 ID（C 開頭）。thread 有給的話，回覆在那則訊息的討論串（broadcast＝同時發到頻道）。 */
+export function postToChannel(channel: string, text: string, blocks?: unknown[], thread?: { ts: string; broadcast?: boolean }) {
+  return callSlack('chat.postMessage', {
+    channel, text, blocks, unfurl_links: false,
+    ...(thread ? { thread_ts: thread.ts, reply_broadcast: !!thread.broadcast } : {}),
+  })
 }
 
 /**

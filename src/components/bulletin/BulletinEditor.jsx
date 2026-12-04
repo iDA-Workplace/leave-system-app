@@ -4,8 +4,15 @@ import { Button, Dialog, Select, TextField, Textarea } from '../ui'
 import { useToast } from '../../context/ToastContext'
 import { useLanguage } from '../../context/LanguageContext'
 import {
-  BULLETIN_CATEGORIES, BULLETIN_MAX_FILE, announceBulletin, notifyBulletinChanged, removeBulletinFiles, uploadBulletinFile,
+  BULLETIN_CATEGORIES, BULLETIN_MAX_FILE, announceBulletin, fetchReminders, notifyBulletinChanged, processReminders, reminderLocked,
+  removeBulletinFiles, resolveBulletinRef, saveReminders, uploadBulletinFile,
 } from '../../lib/bulletin'
+import { parseRich } from '../../lib/richMedia'
+import MediaInsert from '../rich/MediaInsert'
+import BulletinReminders from './BulletinReminders'
+
+/** 內文裡上傳的圖片（bulletin: 開頭）的檔案路徑 */
+const inlinePaths = text => parseRich(text).filter(p => p.type === 'img' && p.ref.startsWith('bulletin:')).map(p => p.ref.slice(9))
 
 /** datetime-local 的值 ↔ ISO（用瀏覽器的時區，同仁都在台灣） */
 const toLocalInput = iso => {
@@ -33,6 +40,8 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
     pinned: !!post?.pinned,
     expires_on: toDateInput(post?.expires_at),
     event_at: toLocalInput(post?.event_at),
+    event_end_at: toLocalInput(post?.event_end_at),
+    location: post?.location || '',
     link_url: post?.link_url || '',
     slack_target: post?.slack_target || '',
     mention_mode: post?.mention_mode || 'none',
@@ -45,7 +54,31 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
   const [pendingFiles, setPendingFiles] = useState([])
   const [saving, setSaving] = useState(false)
   const [people, setPeople] = useState([])
+  const [inlineUploads, setInlineUploads] = useState([])
+  // 內文的 GIF／圖片：上傳到這則公告的資料夾
+  async function uploadInline(file) {
+    const up = await uploadBulletinFile(postId, file)
+    setInlineUploads(list => [...list, up.path])
+    return `bulletin:${up.path}`
+  }
   const [peopleQuery, setPeopleQuery] = useState('')
+  // 提醒（2026-12）：打開時讀到的、畫面上的
+  const [origReminders, setOrigReminders] = useState([])
+  const [reminders, setReminders] = useState([])
+
+  useEffect(() => {
+    if (!post?.id) return undefined
+    let alive = true
+    fetchReminders(post.id).then(list => {
+      if (!alive) return
+      setOrigReminders(list)
+      setReminders(list.map(r => {
+        const local = toLocalInput(r.send_at)
+        return { ...r, key: r.id, saved_send_at: r.send_at, date: local.slice(0, 10), time: local.slice(11, 16) }
+      }))
+    })
+    return () => { alive = false }
+  }, [post?.id])
 
   // 「指定同仁」的名單：在職同仁（沒填 Slack ID 的標示出來、不能選）
   useEffect(() => {
@@ -56,6 +89,13 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
     return () => { alive = false }
   }, [])
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+  // 發這則公告的人（收提醒預覽、按確認的人）
+  const authorId = post ? post.created_by : userProfile.id
+  const authorRow = people.find(u => u.id === authorId)
+  const author = {
+    name: post ? (post.author?.full_name || t('bulletin_author_system')) : userProfile.full_name,
+    hasSlack: !!authorRow?.slack_user_id || (!people.length && !!authorId),
+  }
 
   function pickFiles(list, single) {
     const ok = [...list].filter(f => {
@@ -71,6 +111,16 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
     if (form.link_url.trim() && !/^https?:\/\//i.test(form.link_url.trim())) { showToast(t('bulletin_err_link'), { tone: 'error' }); return }
     if (form.category === 'other' && !form.slack_target) { showToast(t('bulletin_err_target'), { tone: 'error' }); return }
     if (form.mention_mode === 'people' && form.mention_user_ids.length === 0) { showToast(t('bulletin_err_mention'), { tone: 'error' }); return }
+    if (form.category === 'event' && form.event_end_at && !form.event_at) { showToast(t('bulletin_err_end_without_start'), { tone: 'error' }); return }
+    if (form.category === 'event' && form.event_at && form.event_end_at && new Date(form.event_end_at) <= new Date(form.event_at)) {
+      showToast(t('bulletin_err_end_before_start'), { tone: 'error' }); return
+    }
+    // 提醒：發送日期、時間必填；新的或改過時間的要在現在之後
+    const editable = reminders.filter(r => !reminderLocked(r))
+    if (editable.some(r => !r.date || !r.time)) { showToast(t('reminder_err_when'), { tone: 'error' }); return }
+    const reminderRows = editable.map(r => ({ ...r, send_at: new Date(`${r.date}T${r.time}`).toISOString() }))
+    const timeChanged = r => !r.id || new Date(r.saved_send_at).getTime() !== new Date(r.send_at).getTime()
+    if (reminderRows.some(r => timeChanged(r) && new Date(r.send_at) <= new Date())) { showToast(t('reminder_err_past'), { tone: 'error' }); return }
     setSaving(true)
     const removed = []
     try {
@@ -85,6 +135,12 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
       const keptPaths = new Set(files.map(f => f.path))
       for (const f of post?.attachments || []) if (!keptPaths.has(f.path)) removed.push(f.path)
       if (post?.cover_path && !cover && !pendingCover) removed.push(post.cover_path)
+      // 內文的圖片：這次上傳了又刪掉的、原本有現在拿掉的 → 一起刪檔
+      const nowInline = new Set([...inlinePaths(form.body), ...inlinePaths(form.body_en), ...reminders.flatMap(r => inlinePaths(r.note))])
+      const wasInline = [...inlinePaths(post?.body), ...inlinePaths(post?.body_en), ...origReminders.flatMap(r => inlinePaths(r.note))]
+      for (const pth of [...inlineUploads, ...wasInline]) {
+        if (!nowInline.has(pth) && !removed.includes(pth)) removed.push(pth)
+      }
 
       const row = {
         category: form.category,
@@ -95,6 +151,8 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
         pinned: form.pinned,
         expires_at: form.expires_on ? new Date(`${form.expires_on}T23:59:59`).toISOString() : null,
         event_at: form.category === 'event' && form.event_at ? new Date(form.event_at).toISOString() : null,
+        event_end_at: form.category === 'event' && form.event_at && form.event_end_at ? new Date(form.event_end_at).toISOString() : null,
+        location: form.category === 'event' ? (form.location.trim() || null) : null,
         link_url: form.link_url.trim() || null,
         slack_target: form.category === 'other' ? form.slack_target : null,
         mention_mode: form.slack_target === 'none' && form.category === 'other' ? 'none' : form.mention_mode,
@@ -106,8 +164,10 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
         ? await supabase.from('bulletin_posts').update(row).eq('id', postId).select('id')
         : await supabase.from('bulletin_posts').insert({ ...row, id: postId, created_by: userProfile.id }).select('id')
       if (error || !data?.length) throw new Error(error?.message || t('admin_no_write_permission'))
+      await saveReminders(postId, reminderRows, origReminders)
       await removeBulletinFiles(removed)
-      announceBulletin(postId)
+      // 先發公告（第一次），再看提醒：「回覆在原公告的討論串」要等公告發出去
+      announceBulletin(postId).then(() => { if (reminders.length || origReminders.length) processReminders(postId) })
       notifyBulletinChanged()
       showToast(t(post ? 'bulletin_saved' : 'bulletin_published'))
       onSaved(postId)
@@ -204,21 +264,31 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
           )}
         </div>
         <TextField label={t('bulletin_title')} required value={form.title} maxLength={120} onChange={e => set('title', e.target.value)} />
-        <Textarea label={t('bulletin_body')} required rows={8} value={form.body} onChange={e => set('body', e.target.value)}
+        <Textarea id="bb-body" label={t('bulletin_body')} required rows={8} value={form.body} onChange={e => set('body', e.target.value)}
           helper={t('bulletin_body_hint')} />
+        <MediaInsert textareaId="bb-body" value={form.body} onChange={v => set('body', v)} upload={uploadInline} resolve={resolveBulletinRef} disabled={saving} />
 
         {showEn ? (
           <>
             <TextField label={t('bulletin_title_en')} value={form.title_en} maxLength={160} onChange={e => set('title_en', e.target.value)} />
-            <Textarea label={t('bulletin_body_en')} rows={5} value={form.body_en} onChange={e => set('body_en', e.target.value)} />
+            <Textarea id="bb-body-en" label={t('bulletin_body_en')} rows={5} value={form.body_en} onChange={e => set('body_en', e.target.value)} />
+            <MediaInsert textareaId="bb-body-en" value={form.body_en} onChange={v => set('body_en', v)} upload={uploadInline} resolve={resolveBulletinRef} disabled={saving} />
           </>
         ) : (
           <button type="button" className="bb-link bb-link--inline" onClick={() => setShowEn(true)}>＋ {t('bulletin_add_en')}</button>
         )}
 
         {form.category === 'event' && (
-          <TextField type="datetime-local" label={t('bulletin_event_time')} value={form.event_at} onChange={e => set('event_at', e.target.value)}
-            helper={t('bulletin_event_time_hint')} />
+          <>
+            <div className="bb-editor__row">
+              <TextField type="datetime-local" label={t('bulletin_event_time')} value={form.event_at} onChange={e => set('event_at', e.target.value)}
+                helper={t('bulletin_event_time_hint')} />
+              <TextField type="datetime-local" label={t('bulletin_event_end')} value={form.event_end_at} onChange={e => set('event_end_at', e.target.value)}
+                helper={t('bulletin_optional')} />
+            </div>
+            <TextField label={t('bulletin_location')} value={form.location} maxLength={200} onChange={e => set('location', e.target.value)}
+              helper={t('bulletin_optional')} />
+          </>
         )}
         <TextField type="url" label={t('bulletin_link')} value={form.link_url} placeholder="https://" onChange={e => set('link_url', e.target.value)}
           helper={t('bulletin_link_hint')} />
@@ -259,6 +329,15 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
           <input type="file" multiple onChange={e => { pickFiles(e.target.files, false); e.target.value = '' }} />
           <span className="ui-field__helper">{t('bulletin_files_hint')}</span>
         </div>
+
+        <BulletinReminders
+          items={reminders}
+          onChange={setReminders}
+          author={author}
+          slack={!(form.category === 'other' && form.slack_target === 'none')}
+          upload={uploadInline}
+          disabled={saving}
+        />
       </div>
     </Dialog>
   )

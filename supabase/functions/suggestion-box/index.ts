@@ -17,6 +17,12 @@
 //   inbox                              老闆的收件匣（要老闆登入）；順便把還沒加密的舊資料加密
 //   reply           { id, body }       老闆以 Minimon 的名義回覆（要老闆登入）
 //   submit_trusted  { body }           Slack 投稿（只接受後台程式：slack-interactions）
+//   upload          { data, ticket | code }  上傳一張 GIF（base64），加密後存起來 → { ok, ref: 'sg:<編號>' }
+//                                      投稿人用還沒用掉的投稿券或匿名代碼證明身分；老闆用登入身分
+//   media           { id, code? }      讀一張 GIF → { ok, data（base64） }；投稿人只能讀自己那則裡的 GIF，老闆都可以
+//
+// 內文裡的 GIF（2026-12）：自成一行寫成 `![](sg:<編號>)`。GIF 本身也用同一把金鑰加密，
+// 存在 suggestion-media 儲存空間（只有後台讀得到）。上傳後沒有送出的 GIF，隔天自動清掉。
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
@@ -26,6 +32,10 @@ const CORS = {
 }
 const MAX = 5000
 const PREFIX = 'enc1:'
+const MEDIA_MAX = 5 * 1024 * 1024    // 一張 GIF 最大 5MB
+const MEDIA_PER_DAY = 200            // 一天最多上傳幾張（防止被灌爆；投稿人匿名，沒辦法按人算）
+const BUCKET = 'suggestion-media'
+const MEDIA_LINE = /^!\[\]\(sg:([0-9a-f-]{36})\)$/
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } })
@@ -67,8 +77,49 @@ export async function decrypt(stored: string): Promise<string> {
   return new TextDecoder().decode(plain)
 }
 
+/** 檔案（GIF）加密：前 12 bytes 是 IV，後面是密文 */
+export async function encryptBytes(data: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key(), data))
+  const out = new Uint8Array(iv.length + ct.length)
+  out.set(iv)
+  out.set(ct, iv.length)
+  return out
+}
+
+export async function decryptBytes(all: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, await key(), all.slice(12)))
+}
+
+/** 看檔案開頭確認真的是 GIF */
+export function isGif(bytes: Uint8Array) {
+  const sig = String.fromCharCode(...bytes.subarray(0, 6))
+  return sig === 'GIF87a' || sig === 'GIF89a'
+}
+
+/** 文字裡的 GIF 編號 */
+export function mediaIds(text: string): string[] {
+  const ids: string[] = []
+  for (const line of String(text ?? '').split('\n')) {
+    const m = MEDIA_LINE.exec(line.trim())
+    if (m) ids.push(m[1])
+  }
+  return ids
+}
+
+/** 送出成功後，把內文用到的 GIF 標成「有用到」，才不會被當成沒送出的清掉 */
+async function attachMedia(db: any, body: string) {
+  const ids = mediaIds(body)
+  if (ids.length) await db.from('suggestion_media').update({ attached: true }).in('id', ids)
+}
+
+/** 意見箱只放上傳的 GIF：網路圖片的那一行拿掉（讀的人去抓外部圖片，對方就拿得到讀的人的 IP） */
+function dropExternalMedia(text: string) {
+  return text.split('\n').filter(l => !/^!\[\]\((?!sg:)\S+\)$/.test(l.trim())).join('\n')
+}
+
 function checkBody(body: unknown): string | null {
-  const s = typeof body === 'string' ? body.trim() : ''
+  const s = typeof body === 'string' ? dropExternalMedia(body).trim() : ''
   if (!s || s.length > MAX) return null
   return s
 }
@@ -129,7 +180,7 @@ Deno.serve(async req => {
         if (!body) return json({ ok: false, code: p.body ? 'too_long' : 'empty' })
         const { data, error } = await db.rpc('suggestion_submit', { p_ticket: String(p.ticket ?? ''), p_body: await encrypt(body) })
         if (error) throw new Error(error.message)
-        if (data?.ok) notifyBoss()
+        if (data?.ok) { await attachMedia(db, body); notifyBoss() }
         return json(data)
       }
       case 'submit_trusted': {
@@ -151,7 +202,7 @@ Deno.serve(async req => {
         if (!body) return json({ ok: false, code: p.body ? 'too_long' : 'empty' })
         const { data, error } = await db.rpc('suggestion_followup', { p_code: String(p.code ?? ''), p_body: await encrypt(body) })
         if (error) throw new Error(error.message)
-        if (data?.ok) notifyBoss()
+        if (data?.ok) { await attachMedia(db, body); notifyBoss() }
         return json(data)
       }
       case 'inbox': {
@@ -178,7 +229,64 @@ Deno.serve(async req => {
         const { error } = await db.from('suggestion_messages')
           .insert({ suggestion_id: s.id, sender: 'minimon', body: await encrypt(body), notified: true })
         if (error) throw new Error(error.message)
+        await attachMedia(db, body)
         return json({ ok: true })
+      }
+      case 'upload': {
+        // 身分：還沒用掉的投稿券（寫新意見）、匿名代碼（補充）、或老闆登入（回覆）
+        let allowed = false
+        if (p.ticket) {
+          const { data } = await db.rpc('suggestion_ticket_valid', { p_ticket: String(p.ticket) })
+          allowed = data === true
+        } else if (p.code) {
+          const { data } = await db.rpc('suggestion_view', { p_code: String(p.code) })
+          allowed = !!data
+        } else {
+          allowed = !!(await callerIsBoss(db, req))
+        }
+        if (!allowed) return json({ ok: false, code: 'not_allowed' }, 403)
+
+        let bytes: Uint8Array<ArrayBuffer>
+        try { bytes = Uint8Array.from(atob(String(p.data ?? '')), c => c.charCodeAt(0)) } catch { return json({ ok: false, code: 'not_gif' }) }
+        if (!bytes.length) return json({ ok: false, code: 'empty' })
+        if (bytes.length > MEDIA_MAX) return json({ ok: false, code: 'too_big' })
+        if (!isGif(bytes)) return json({ ok: false, code: 'not_gif' })
+
+        // 先清掉前幾天上傳了卻沒送出的 GIF
+        const { data: stale } = await db.rpc('suggestion_media_cleanup')
+        const stalePaths = ((stale ?? []) as string[]).map(id => `${id}.bin`)
+        if (stalePaths.length) await db.storage.from(BUCKET).remove(stalePaths)
+
+        const { data: row, error: e1 } = await db.rpc('suggestion_media_create', { p_limit: MEDIA_PER_DAY })
+        if (e1) throw new Error(e1.message)
+        if (!row) return json({ ok: false, code: 'too_many' })
+        const { error: e2 } = await db.storage.from(BUCKET)
+          .upload(`${row}.bin`, new Blob([(await encryptBytes(bytes)) as BlobPart], { type: 'application/octet-stream' }), { contentType: 'application/octet-stream' })
+        if (e2) {
+          await db.from('suggestion_media').delete().eq('id', row)
+          throw new Error(e2.message)
+        }
+        return json({ ok: true, ref: `sg:${row}` })
+      }
+      case 'media': {
+        const id = String(p.id ?? '')
+        if (!/^[0-9a-f-]{36}$/.test(id)) return json({ ok: false, code: 'not_found' })
+        // 投稿人：這張 GIF 一定要出現在自己那則意見裡；老闆：都可以看
+        let allowed = false
+        if (p.code) {
+          const { data } = await db.rpc('suggestion_view', { p_code: String(p.code) })
+          if (data) {
+            for (const m of (data.messages ?? []) as { body: string }[]) {
+              if (mediaIds(await decrypt(m.body)).includes(id)) { allowed = true; break }
+            }
+          }
+        } else {
+          allowed = !!(await callerIsBoss(db, req))
+        }
+        if (!allowed) return json({ ok: false, code: 'not_allowed' }, 403)
+        const { data: file, error } = await db.storage.from(BUCKET).download(`${id}.bin`)
+        if (error || !file) return json({ ok: false, code: 'not_found' })
+        return json({ ok: true, type: 'image/gif', data: toB64(await decryptBytes(new Uint8Array(await file.arrayBuffer()))) })
       }
       default:
         return json({ ok: false, code: 'unknown_action' }, 400)

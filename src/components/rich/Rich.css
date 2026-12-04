@@ -1,0 +1,24 @@
+/* 文字＋GIF／圖片（2026-12） */
+.rich { display: flex; flex-direction: column; gap: var(--space-100); }
+.rich__text { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.rich__text a { color: var(--sys-color-primary); }
+.rich__imglink { align-self: flex-start; display: block; max-width: 100%; }
+.rich__img { display: block; max-width: min(100%, 420px); max-height: 360px; border-radius: 10px; object-fit: contain; background: var(--sys-color-surface-container); }
+.rich__loading { width: 160px; height: 100px; border-radius: 10px; background: var(--sys-color-surface-container); }
+.rich__missing { width: 80px; height: 60px; display: grid; place-items: center; border-radius: 10px; background: var(--sys-color-surface-container); color: var(--sys-color-on-surface-variant); }
+
+.media-insert { display: flex; flex-direction: column; gap: var(--space-100); align-items: flex-start; }
+.media-insert__btn { border: none; background: none; padding: 0; cursor: pointer; color: var(--sys-color-primary); font: 600 13px/18px var(--font-family-base); }
+.media-insert__panel { display: grid; gap: var(--space-100); width: 100%; padding: var(--space-150); border-radius: 10px;
+  border: 1px dashed var(--sys-color-outline-variant); background: var(--sys-color-surface-container-low); }
+.media-insert__row { display: flex; gap: var(--space-100); align-items: center; flex-wrap: wrap; }
+.media-insert__url { flex: 1; min-width: 200px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--sys-color-outline-variant);
+  background: var(--sys-color-surface-container-lowest); color: var(--sys-color-on-surface); font: 13px/18px var(--font-family-base); }
+.media-insert__hint { font: 12px/16px var(--font-family-base); color: var(--sys-color-on-surface-variant); }
+.rich__thumb { display: block; width: 88px; height: 66px; object-fit: cover; border-radius: 8px; background: var(--sys-color-surface-container); }
+.media-insert__thumbs { display: flex; flex-wrap: wrap; gap: var(--space-100); }
+.media-insert__thumb { position: relative; }
+.media-insert__thumb .rich__loading, .media-insert__thumb .rich__missing { width: 88px; height: 66px; }
+.media-insert__remove { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: none; cursor: pointer;
+  display: grid; place-items: center; padding: 0; font: 600 14px/1 var(--font-family-base);
+  background: var(--sys-color-inverse-surface, #333); color: var(--sys-color-inverse-on-surface, #fff); }
