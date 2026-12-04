@@ -384,6 +384,50 @@ async function callSlack(method: string, payload: unknown): Promise<Record<strin
   return body
 }
 
+/** Slack 有些 API 只收表單格式（files.getUploadURLExternal 就是） */
+async function callSlackForm(method: string, params: Record<string, string>): Promise<Record<string, any>> {
+  const res = await fetch(`${SLACK_API}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Bearer ${requireEnv('SLACK_BOT_TOKEN')}` },
+    body: new URLSearchParams(params),
+  })
+  const body = await res.json()
+  if (!body.ok) throw new Error(`Slack ${method} 失敗：${body.error}`)
+  return body
+}
+
+/**
+ * 把幾個檔案一次分享到頻道（公告的海報、附件，2026-12）。Slack 會在頻道裡發一則
+ * Minimon 的訊息，裡面是這些檔案（圖片直接預覽、文件顯示成檔案卡片）。
+ * 需要 Slack App 的 files:write 權限。回傳每個檔案在 Slack 的 id（刪除時用）。
+ */
+async function shareFiles(channel: string, files: { name: string; data: Uint8Array }[]): Promise<string[]> {
+  const ids: string[] = []
+  for (const f of files) {
+    const up = await callSlackForm('files.getUploadURLExternal', { filename: f.name, length: String(f.data.byteLength) })
+    const put = await fetch(up.upload_url, { method: 'POST', body: new Blob([f.data as BlobPart]) })
+    if (!put.ok) throw new Error(`上傳檔案到 Slack 失敗（${put.status}）`)
+    ids.push(up.file_id)
+  }
+  if (ids.length) {
+    await callSlackForm('files.completeUploadExternal', {
+      files: JSON.stringify(ids.map((id, i) => ({ id, title: files[i].name }))),
+      channel_id: channel,
+    })
+  }
+  return ids
+}
+
+/** 刪掉 bot 分享過的檔案（頻道裡那則檔案訊息會一起消失）。已經不在就當作成功。 */
+async function deleteSlackFile(fileId: string) {
+  try {
+    return await callSlack('files.delete', { file: fileId })
+  } catch (e) {
+    if (String((e as Error).message).includes('file_not_found') || String((e as Error).message).includes('file_deleted')) return { ok: true }
+    throw e
+  }
+}
+
 /** 改寫 bot 自己發過的訊息（新增假期公告：HR 改了假單內容）。 */
 function updateMessage(channel: string, ts: string, text: string, blocks?: unknown[]) {
   return callSlack('chat.update', { channel, ts, text, blocks })

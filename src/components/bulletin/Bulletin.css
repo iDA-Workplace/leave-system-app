@@ -113,6 +113,13 @@
 .bb-file { border: none; background: none; padding: 0; cursor: pointer; color: var(--sys-color-primary); font: 14px/20px var(--font-family-base); text-decoration: underline; }
 
 /* 發布／編輯 */
+.bb-route { display: grid; gap: var(--space-100); margin-top: calc(-1 * var(--space-100)); padding: var(--space-150) var(--space-200);
+  border-radius: 10px; background: var(--sys-color-surface-container-low); border: 1px dashed var(--sys-color-outline-variant); }
+.bb-route__rule { font: 13px/20px var(--font-family-base); color: var(--sys-color-on-surface-variant); }
+.bb-route__now { font: 600 14px/20px var(--font-family-base); color: var(--sys-color-primary); }
+.bb-route__pick { display: flex; flex-wrap: wrap; gap: var(--space-100) var(--space-300); align-items: center; }
+.bb-route__pick .ui-field__label { width: 100%; }
+.bb-route__note { font: 12px/16px var(--font-family-base); color: var(--sys-color-on-surface-variant); }
 .bb-editor { display: flex; flex-direction: column; gap: var(--space-200); }
 .bb-editor__row { display: flex; gap: var(--space-300); align-items: center; flex-wrap: wrap; }
 .bb-editor__files { display: grid; gap: 6px; justify-items: start; }

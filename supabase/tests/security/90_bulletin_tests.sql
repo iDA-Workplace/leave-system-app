@@ -12,6 +12,8 @@ grant select, insert, delete on storage.objects to authenticated;
 
 \i supabase/migrations/20261203_bulletin_board.sql
 \i supabase/migrations/20261203_bulletin_board.sql
+\i supabase/migrations/20261206_bulletin_slack_channels.sql
+\i supabase/migrations/20261206_bulletin_slack_channels.sql
 
 create function t.post(p_title text) returns public.bulletin_posts language sql security definer as $$
   select * from public.bulletin_posts where title = p_title
@@ -50,6 +52,13 @@ select t.ok('B10 HR 可以改任何一則；發布者、Slack 位置改不動，
   and (t.post('尾牙報名')).created_by = '00000000-0000-0000-0000-000000000006'
   and (t.post('尾牙報名')).slack_ts is null
   and (t.post('尾牙報名')).updated_by = '00000000-0000-0000-0000-000000000005');
+
+select t.ok('B10b 可以選「其他」類要發到哪個群組，但改不到 Slack 的紀錄',
+  t.run($$update public.bulletin_posts set category = 'other', slack_target = 'both', slack_refs = '[{"channel":"C1","ts":"1"}]' where title = '尾牙報名'$$) = 'rows=1'
+  and (t.post('尾牙報名')).slack_target = 'both'
+  and (t.post('尾牙報名')).slack_refs = '[]'::jsonb);
+select t.ok('B10c 群組只能是 leave／event／both／none',
+  t.run($$update public.bulletin_posts set slack_target = 'everyone' where title = '尾牙報名'$$) like 'err:%');
 
 select t.as_user('00000000-0000-0000-0000-000000000001');
 select t.ok('B11 未讀數字：兩則都還沒讀 → 2', public.my_unread_bulletin_count() = 2);

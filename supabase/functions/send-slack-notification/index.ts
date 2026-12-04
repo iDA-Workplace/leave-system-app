@@ -43,7 +43,7 @@ import {
   leaveDetailLines, digestLine, taipeiNow, taipeiToday, DIGEST_HOUR,
   LEAVE_SELECT, toRecipients, proxyDetailLines, announceLine, type LeaveRow, type Recipient,
 } from '../_shared/leave.ts'
-import { dmManyLocalized, postToChannel, updateMessage, deleteMessage, section, contextLine } from '../_shared/slack.ts'
+import { dmManyLocalized, postToChannel, updateMessage, deleteMessage, shareFiles, deleteSlackFile, section, contextLine } from '../_shared/slack.ts'
 import { pushToUsers } from '../_shared/push.ts'
 import { normalizeLang, t, type Lang } from '../_shared/i18n.ts'
 
@@ -325,8 +325,62 @@ async function notifyBossSuggestions(db: ReturnType<typeof adminClient>) {
 
 interface BulletinRow {
   id: string; category: string; title: string; title_en: string | null; body: string; body_en: string | null
-  cover_path: string | null; attachments: { path?: string }[] | null; slack_channel: string | null; slack_ts: string | null
+  cover_path: string | null; attachments: { path?: string; name?: string }[] | null; slack_channel: string | null; slack_ts: string | null
   items?: { zh?: string; en?: string; audience?: string; kind?: string }[] | null
+  slack_target?: string | null
+  slack_refs?: SlackRef[] | null
+}
+
+/** 一則公告在某個 Slack 群組的訊息，以及跟著分享的檔案 */
+interface SlackRef { channel: string; ts: string; files?: { path: string; id: string }[] }
+
+const BULLETIN_COLS = 'id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts, slack_target, slack_refs'
+
+/**
+ * 公告要發到哪些群組（2026-12 使用者決定）：制度、系統更新 → 請假群組；活動 → 活動群組；
+ * 其他 → 發布的人選（leave／event／both／none，沒選就當請假群組）。回傳頻道 ID（沒設定的略過）。
+ */
+function bulletinChannels(p: BulletinRow): { channels: string[]; missing: string[] } {
+  const target = p.category === 'event' ? 'event'
+    : p.category === 'other' ? (p.slack_target || 'leave')
+    : 'leave'
+  const want = target === 'both' ? ['leave', 'event'] : target === 'none' ? [] : [target]
+  const env = { leave: 'SLACK_LEAVE_CHANNEL', event: 'SLACK_EVENT_CHANNEL' } as const
+  const channels: string[] = []
+  const missing: string[] = []
+  for (const w of want) {
+    const id = Deno.env.get(env[w as 'leave' | 'event'])
+    if (id) channels.push(id)
+    else missing.push(env[w as 'leave' | 'event'])
+  }
+  return { channels, missing }
+}
+
+/** 公告的封面圖＋附件（要一併分享到 Slack 的檔案），依顯示順序 */
+function bulletinFiles(p: BulletinRow): { path: string; name: string }[] {
+  const out: { path: string; name: string }[] = []
+  if (p.cover_path) out.push({ path: p.cover_path, name: p.cover_path.split('/').pop()?.replace(/^\d+-/, '') || 'cover' })
+  for (const a of p.attachments ?? []) if (a?.path) out.push({ path: a.path, name: a.name || a.path.split('/').pop() || 'file' })
+  return out
+}
+
+async function shareBulletinFiles(db: ReturnType<typeof adminClient>, channel: string, files: { path: string; name: string }[]) {
+  if (!files.length) return []
+  const loaded: { path: string; name: string; data: Uint8Array }[] = []
+  for (const f of files) {
+    const { data, error } = await db.storage.from('bulletin').download(f.path)
+    if (error || !data) { console.error('讀取公告檔案失敗', f.path, error?.message); continue }
+    loaded.push({ ...f, data: new Uint8Array(await data.arrayBuffer()) })
+  }
+  const ids = await shareFiles(channel, loaded.map(f => ({ name: f.name, data: f.data })))
+  return loaded.map((f, i) => ({ path: f.path, id: ids[i] }))
+}
+
+async function removeRef(ref: SlackRef) {
+  for (const f of ref.files ?? []) {
+    try { await deleteSlackFile(f.id) } catch (e) { console.error('收回公告檔案失敗', e) }
+  }
+  try { await deleteMessage(ref.channel, ref.ts) } catch (e) { console.error('收回公告訊息失敗', e) }
 }
 
 /** 呼叫者（網頁登入的人）是不是管理員、HR 或老闆 */
@@ -373,54 +427,97 @@ function bulletinMessage(p: BulletinRow, lang: Lang) {
   return { text: isUpdate ? t(lang, 'bulletin_update_text', { title }) : t(lang, 'bulletin_text', { title }), blocks, title, excerpt }
 }
 
-/** 發布或修改公告之後：第一次就發到群組＋推播；之後只改寫群組那則（內容一樣就不動）。 */
+/**
+ * 發布或修改公告之後，讓 Slack 跟公告一致：
+ *   · 第一次（還沒發過）：發到該發的群組（＋分享封面圖、附件），App 推播給所有在職同仁
+ *     （選「不發到 Slack」的只放公告欄，也不推播）
+ *   · 之後：改寫各群組那則訊息；附件有增減就跟著分享／收回；「其他」類改了群組就搬過去
+ *   · slack_ts 是「發過了沒」的記號：null 還沒、pending 正在發、hold 先不要發（系統更新等使用者決定）、
+ *     posted（或舊的訊息時間戳）已經發過
+ */
 async function syncBulletin(db: ReturnType<typeof adminClient>, postId: string) {
-  const { data } = await db.from('bulletin_posts')
-    .select('id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts')
-    .eq('id', postId).maybeSingle()
+  const { data } = await db.from('bulletin_posts').select(BULLETIN_COLS).eq('id', postId).maybeSingle()
   const post = data as BulletinRow | null
   if (!post) return { skipped: '找不到這則公告' }
-  const channel = Deno.env.get('SLACK_LEAVE_CHANNEL')
+  if (post.slack_ts === 'hold') return { skipped: '這則先不發到群組' }
+  const first = !post.slack_ts
+  if (first) {
+    // 先占位，兩個人同時按儲存也只會發一次
+    const { data: claimed } = await db.from('bulletin_posts').update({ slack_ts: 'pending' })
+      .eq('id', postId).is('slack_ts', null).select('id')
+    if (!claimed?.length) return { skipped: '這則公告正在發送' }
+  } else if (post.slack_ts === 'pending') {
+    return { skipped: '這則公告正在發送' }
+  }
+
   const lang = channelLang()
   const msg = bulletinMessage(post, lang)
+  const { channels, missing } = bulletinChannels(post)
+  const files = bulletinFiles(post)
+  const refs: SlackRef[] = [...(post.slack_refs ?? [])]
+  const results: Record<string, unknown> = { missing }
+  let failed = 0
 
-  if (post.slack_ts && post.slack_channel) {
-    await updateMessage(post.slack_channel, post.slack_ts, msg.text, msg.blocks)
-    return { channel: 'updated' }
-  }
-  // 先占位（slack_ts 填一個記號），兩個人同時按儲存也只會發一次
-  const { data: claimed } = await db.from('bulletin_posts').update({ slack_ts: 'pending' })
-    .eq('id', postId).is('slack_ts', null).select('id')
-  if (!claimed?.length) return { skipped: '這則公告已經發過了' }
+  // 不該再出現的群組（「其他」類改了選擇）→ 收回
+  for (const ref of refs.filter(r => !channels.includes(r.channel))) await removeRef(ref)
+  const kept = refs.filter(r => channels.includes(r.channel))
 
-  const results: Record<string, unknown> = {}
-  if (channel) {
+  const next: SlackRef[] = []
+  for (const ch of channels) {
+    const ref = kept.find(r => r.channel === ch)
     try {
-      const res = await postToChannel(channel, msg.text, msg.blocks)
-      await db.from('bulletin_posts').update({ slack_channel: res.channel, slack_ts: res.ts }).eq('id', postId)
-      results.channel = 'posted'
+      if (!ref) {
+        const res = await postToChannel(ch, msg.text, msg.blocks)
+        const posted: SlackRef = { channel: String(res.channel), ts: String(res.ts), files: [] }
+        next.push(posted)
+        results[ch] = 'posted'
+        // 檔案分享失敗（例如 Slack App 還沒加 files:write）不影響文字公告；下次修改儲存時會再補分享
+        try { posted.files = await shareBulletinFiles(db, ch, files) } catch (e) { results[`${ch}_files`] = `failed: ${(e as Error).message}` }
+        continue
+      }
+      await updateMessage(ref.channel, ref.ts, msg.text, msg.blocks)
+      // 附件有增減：拿掉的收回、新的分享（新的會出現在頻道比較下面的位置）
+      const have = ref.files ?? []
+      const wantPaths = new Set(files.map(f => f.path))
+      for (const f of have.filter(f => !wantPaths.has(f.path))) {
+        try { await deleteSlackFile(f.id) } catch (e) { console.error('收回公告檔案失敗', e) }
+      }
+      const havePaths = new Set(have.map(f => f.path))
+      let added: { path: string; id: string }[] = []
+      try { added = await shareBulletinFiles(db, ch, files.filter(f => !havePaths.has(f.path))) } catch (e) { results[`${ch}_files`] = `failed: ${(e as Error).message}` }
+      next.push({ ...ref, files: [...have.filter(f => wantPaths.has(f.path)), ...added] })
+      results[ch] = 'updated'
     } catch (e) {
-      await db.from('bulletin_posts').update({ slack_ts: null }).eq('id', postId)
-      results.channel = `failed: ${(e as Error).message}`
+      failed++
+      if (ref) next.push(ref)
+      results[ch] = `failed: ${(e as Error).message}`
     }
-  } else {
-    results.channel = '未設定 SLACK_LEAVE_CHANNEL'
   }
-  // App 推播：所有在職同仁（沒開通知的人 send-push 會略過）
-  const { data: people } = await db.from('users').select('id').or('is_active.is.null,is_active.eq.true')
-  results.push = await pushToUsers((people ?? []).map(p => p.id), { title: msg.text, body: msg.excerpt },
-    { url: `/?post=${postId}`, tag: `bulletin-${postId}` })
+
+  // 第一次全部失敗 → 放回「還沒發過」，下次儲存時再試
+  const allFailed = first && channels.length > 0 && failed === channels.length
+  await db.from('bulletin_posts').update({ slack_refs: next, slack_ts: allFailed ? null : 'posted' }).eq('id', postId)
+
+  // 選「不發到 Slack」（只有「其他」類可以選）的只放公告欄，也不推播
+  const quiet = post.category === 'other' && post.slack_target === 'none'
+  if (first && !allFailed && !quiet) {
+    // App 推播：所有在職同仁（沒開通知的人 send-push 會略過）
+    const { data: people } = await db.from('users').select('id').or('is_active.is.null,is_active.eq.true')
+    results.push = await pushToUsers((people ?? []).map(p => p.id), { title: msg.text, body: msg.excerpt },
+      { url: `/?post=${postId}`, tag: `bulletin-${postId}` })
+  }
   return results
 }
 
 /** 刪除公告：收回群組那則、刪掉檔案，最後刪公告本身（已讀紀錄跟著刪）。 */
 async function deleteBulletin(db: ReturnType<typeof adminClient>, postId: string) {
-  const { data } = await db.from('bulletin_posts')
-    .select('id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts')
-    .eq('id', postId).maybeSingle()
+  const { data } = await db.from('bulletin_posts').select(BULLETIN_COLS).eq('id', postId).maybeSingle()
   const post = data as BulletinRow | null
   if (!post) return { skipped: '找不到這則公告' }
-  if (post.slack_channel && post.slack_ts && post.slack_ts !== 'pending') {
+  const refs = post.slack_refs ?? []
+  for (const ref of refs) await removeRef(ref)
+  // 舊的公告（還沒搬進 slack_refs 的）
+  if (!refs.length && post.slack_channel && post.slack_ts && !['pending', 'hold', 'posted'].includes(post.slack_ts)) {
     try { await deleteMessage(post.slack_channel, post.slack_ts) } catch (e) { console.error('收回公告訊息失敗', e) }
   }
   const paths = [post.cover_path, ...(post.attachments ?? []).map(a => a?.path)].filter((x): x is string => !!x)

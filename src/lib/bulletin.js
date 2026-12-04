@@ -13,7 +13,7 @@ export const BULLETIN_EVENT = 'bulletin-changed'
 
 const POST_SELECT = `
   id, category, title, title_en, body, body_en, items, cover_path, attachments, link_url, event_at,
-  pinned, expires_at, published_at, updated_at, created_by, seed_key, slack_ts,
+  pinned, expires_at, published_at, updated_at, created_by, seed_key, slack_ts, slack_target,
   author:users!bulletin_posts_created_by_fkey(full_name)
 `
 

@@ -34,6 +34,7 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
     expires_on: toDateInput(post?.expires_at),
     event_at: toLocalInput(post?.event_at),
     link_url: post?.link_url || '',
+    slack_target: post?.slack_target || '',
   }))
   const [showEn, setShowEn] = useState(!!(post?.title_en || post?.body_en))
   const [cover, setCover] = useState(post?.cover_path ? { path: post.cover_path, name: t('bulletin_cover_current') } : null)
@@ -55,6 +56,7 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
   async function save() {
     if (!form.title.trim() || !form.body.trim()) { showToast(t('bulletin_err_required'), { tone: 'error' }); return }
     if (form.link_url.trim() && !/^https?:\/\//i.test(form.link_url.trim())) { showToast(t('bulletin_err_link'), { tone: 'error' }); return }
+    if (form.category === 'other' && !form.slack_target) { showToast(t('bulletin_err_target'), { tone: 'error' }); return }
     setSaving(true)
     const removed = []
     try {
@@ -80,6 +82,7 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
         expires_at: form.expires_on ? new Date(`${form.expires_on}T23:59:59`).toISOString() : null,
         event_at: form.category === 'event' && form.event_at ? new Date(form.event_at).toISOString() : null,
         link_url: form.link_url.trim() || null,
+        slack_target: form.category === 'other' ? form.slack_target : null,
         cover_path: coverPath,
         attachments: [...files, ...uploaded],
       }
@@ -116,6 +119,24 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
         <Select label={t('bulletin_category')} value={form.category} onChange={e => set('category', e.target.value)}>
           {BULLETIN_CATEGORIES.map(c => <option key={c} value={c}>{t(`bulletin_cat_${c}`)}</option>)}
         </Select>
+        {/* 哪種公告發到哪個 Slack 群組（使用者要求：寫在發布頁，免得忘記） */}
+        <div className="bb-route">
+          <div className="bb-route__rule">{t('bulletin_route_rule')}</div>
+          {form.category === 'other' ? (
+            <div className="bb-route__pick" role="radiogroup" aria-label={t('bulletin_route_pick')}>
+              <span className="ui-field__label">{t('bulletin_route_pick')}<span className="ui-field__required">*</span></span>
+              {['leave', 'event', 'both', 'none'].map(v => (
+                <label key={v} className="ui-checkbox">
+                  <input type="radio" name="bb-target" checked={form.slack_target === v} onChange={() => set('slack_target', v)} />
+                  <span>{t(`bulletin_target_${v}`)}</span>
+                </label>
+              ))}
+            </div>
+          ) : (
+            <div className="bb-route__now">➜ {t('bulletin_route_now', { channel: t(form.category === 'event' ? 'bulletin_target_event' : 'bulletin_target_leave') })}</div>
+          )}
+          {post && <div className="bb-route__note">{t('bulletin_route_edit_note')}</div>}
+        </div>
         <TextField label={t('bulletin_title')} required value={form.title} maxLength={120} onChange={e => set('title', e.target.value)} />
         <Textarea label={t('bulletin_body')} required rows={8} value={form.body} onChange={e => set('body', e.target.value)}
           helper={t('bulletin_body_hint')} />
