@@ -2,7 +2,10 @@ import { createClient } from '@supabase/supabase-js'
 import { supabase } from './supabase'
 
 /**
- * 匿名意見箱（2026-12）。做法見 migration 20261204_suggestion_box.sql。
+ * 匿名意見箱（2026-12）。做法見 migration 20261204_suggestion_box.sql、20261207_suggestion_encryption.sql。
+ *
+ * 內容加密（2026-12 使用者選 A）：投稿、查看、補充、老闆的收件匣與回覆，全部經過 suggestion-box
+ * 這支 Edge Function（它持有金鑰，加密後才存、讀的時候才解開）。網站不直接碰資料表的內容。
  *
  * 匿名的關鍵：
  *   · 投稿、用代碼查看、補充，都用「不帶登入身分」的連線（anonClient）送出 ——
@@ -48,9 +51,19 @@ async function takeTicket() {
   return ticket || null
 }
 
-/** 通知老闆（後台只會發「還沒通知過」的，不帶任何身分） */
-function pingBoss() {
-  anonClient.functions.invoke('send-slack-notification', { body: { type: 'suggestion_new', request_id: '-' } }).catch(() => {})
+/** 不帶登入身分呼叫 suggestion-box（投稿、用代碼查看、補充）。通知老闆由那支自己處理 */
+async function callAnon(payload) {
+  const { data, error } = await anonClient.functions.invoke('suggestion-box', { body: payload })
+  if (error) throw new Error(error.message)
+  return data
+}
+
+/** 用登入身分呼叫（老闆的收件匣、回覆） */
+async function callAsMe(payload) {
+  const { data, error } = await supabase.functions.invoke('suggestion-box', { body: payload })
+  if (error) throw new Error(error.message)
+  if (!data?.ok) throw new Error(data?.code || 'failed')
+  return data
 }
 
 /** 投稿。成功回傳匿名代碼 */
@@ -58,11 +71,9 @@ export async function submitSuggestion(body) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const ticket = await takeTicket()
     if (!ticket) throw new Error('no_ticket')
-    const { data, error } = await anonClient.rpc('suggestion_submit', { p_ticket: ticket, p_body: body })
-    if (error) throw new Error(error.message)
+    const data = await callAnon({ action: 'submit', ticket, body })
     if (data?.ok) {
       rememberCode(data.suggestion_code)
-      pingBoss()
       return data.suggestion_code
     }
     if (data?.code !== 'invalid_ticket') throw new Error(data?.code || 'failed')
@@ -72,16 +83,14 @@ export async function submitSuggestion(body) {
 }
 
 export async function viewSuggestion(code) {
-  const { data, error } = await anonClient.rpc('suggestion_view', { p_code: code })
-  if (error) throw new Error(error.message)
-  return data || null
+  const data = await callAnon({ action: 'view', code })
+  if (!data?.ok) throw new Error(data?.code || 'failed')
+  return data.view || null
 }
 
 export async function followUpSuggestion(code, body) {
-  const { data, error } = await anonClient.rpc('suggestion_followup', { p_code: code, p_body: body })
-  if (error) throw new Error(error.message)
+  const data = await callAnon({ action: 'followup', code, body })
   if (!data?.ok) throw new Error(data?.code || 'failed')
-  pingBoss()
 }
 
 /** 這台裝置記得的匿名代碼 */
@@ -99,19 +108,14 @@ export function forgetCode(code) {
 // ---- 老闆 ----
 
 export async function fetchInbox() {
-  const [{ data: items }, { data: messages }] = await Promise.all([
-    supabase.from('suggestions').select('id, seq, status, created_on').order('seq', { ascending: false }),
-    supabase.from('suggestion_messages').select('id, seq, suggestion_id, sender, body, created_on').order('seq'),
-  ])
+  const { items, messages } = await callAsMe({ action: 'inbox' })
   const bySuggestion = {}
   for (const m of messages || []) (bySuggestion[m.suggestion_id] ||= []).push(m)
   return (items || []).map(s => ({ ...s, messages: bySuggestion[s.id] || [] }))
 }
 
 export async function replyAsMinimon(id, body) {
-  const { data, error } = await supabase.rpc('suggestion_reply', { p_id: id, p_body: body })
-  if (error) throw new Error(error.message)
-  if (!data?.ok) throw new Error(data?.code || 'failed')
+  await callAsMe({ action: 'reply', id, body })
 }
 
 export async function setSuggestionStatus(id, status) {

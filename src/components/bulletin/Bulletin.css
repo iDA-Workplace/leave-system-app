@@ -113,6 +113,22 @@
 .bb-file { border: none; background: none; padding: 0; cursor: pointer; color: var(--sys-color-primary); font: 14px/20px var(--font-family-base); text-decoration: underline; }
 
 /* 發布／編輯 */
+.bb-route { display: grid; gap: var(--space-100); margin-top: calc(-1 * var(--space-100)); padding: var(--space-150) var(--space-200);
+  border-radius: 10px; background: var(--sys-color-surface-container-low); border: 1px dashed var(--sys-color-outline-variant); }
+.bb-route__rule { font: 13px/20px var(--font-family-base); color: var(--sys-color-on-surface-variant); }
+.bb-route__now { font: 600 14px/20px var(--font-family-base); color: var(--sys-color-primary); }
+.bb-route__pick { display: flex; flex-wrap: wrap; gap: var(--space-100) var(--space-300); align-items: center; }
+.bb-route__pick .ui-field__label { width: 100%; }
+.bb-mention { display: grid; gap: var(--space-100); padding-top: var(--space-100); border-top: 1px dashed var(--sys-color-outline-variant); }
+.bb-people { display: grid; gap: var(--space-100); }
+.bb-people__search { margin-left: 0; width: 100%; }
+.bb-people__chosen { display: flex; flex-wrap: wrap; gap: 6px; }
+.bb-people__chip { border: none; cursor: pointer; padding: 2px 10px; border-radius: 999px; background: var(--sys-color-primary-container);
+  color: var(--sys-color-on-primary-container); font: 600 12px/20px var(--font-family-base); }
+.bb-people__list { max-height: 200px; overflow-y: auto; display: grid; gap: 4px; padding: var(--space-100);
+  border: 1px solid var(--sys-color-outline-variant); border-radius: 8px; background: var(--sys-color-surface-container-lowest); }
+.bb-people__row--off { opacity: .55; }
+.bb-route__note { font: 12px/16px var(--font-family-base); color: var(--sys-color-on-surface-variant); }
 .bb-editor { display: flex; flex-direction: column; gap: var(--space-200); }
 .bb-editor__row { display: flex; gap: var(--space-300); align-items: center; flex-wrap: wrap; }
 .bb-editor__files { display: grid; gap: 6px; justify-items: start; }
