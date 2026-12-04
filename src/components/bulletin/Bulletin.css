@@ -134,6 +134,25 @@
 .bb-editor__files { display: grid; gap: 6px; justify-items: start; }
 .bb-file-row { display: flex; gap: var(--space-150); align-items: center; font: 14px/20px var(--font-family-base); color: var(--sys-color-on-surface); }
 
+/* 提醒（2026-12） */
+.bb-reminders { display: grid; gap: var(--space-150); justify-items: start; padding-top: var(--space-200); border-top: 1px solid var(--sys-color-outline-variant); }
+.bb-reminders__h { font: 700 15px/22px var(--font-family-base); color: var(--sys-color-on-surface); }
+.bb-reminders__warn { padding: var(--space-100) var(--space-150); border-radius: 8px; background: #fff3cd; color: #7a5600; font: 13px/18px var(--font-family-base); }
+.bb-reminder { width: 100%; box-sizing: border-box; display: grid; gap: var(--space-150); padding: var(--space-150) var(--space-200);
+  border: 1px solid var(--sys-color-outline-variant); border-radius: 12px; background: var(--sys-color-surface-container-low); }
+.bb-reminder__top { display: flex; gap: var(--space-100); align-items: center; flex-wrap: wrap; font: 14px/20px var(--font-family-base); }
+.bb-reminder__del { margin-left: auto; color: var(--sys-color-error, #c0392b); }
+.bb-reminder__chip { padding: 1px 10px; border-radius: 999px; font: 600 12px/20px var(--font-family-base); }
+.bb-reminder__chip--wait { background: #fff3cd; color: #7a5600; }
+.bb-reminder__chip--ok { background: #d9f2e6; color: #137a4d; }
+.bb-reminder__chip--bad { background: #fde2e1; color: #b3261e; }
+.bb-reminder__chip--muted { background: var(--sys-color-surface-container-high); color: var(--sys-color-on-surface-variant); }
+.bb-reminder__sent { font: 13px/18px var(--font-family-base); color: var(--sys-color-on-surface-variant); }
+.bb-reminder__sub { margin-left: 26px; }
+:root[data-theme='dark'] .bb-reminders__warn, :root[data-theme='dark'] .bb-reminder__chip--wait { background: #4a3b10; color: #f5d77a; }
+:root[data-theme='dark'] .bb-reminder__chip--ok { background: #12382c; color: #8fd9bd; }
+:root[data-theme='dark'] .bb-reminder__chip--bad { background: #4a1a18; color: #f5aaa5; }
+
 :root[data-theme='dark'] .bb-chip--policy { background: #1e3157; color: #a9c4f5; }
 :root[data-theme='dark'] .bb-chip--event,
 :root[data-theme='dark'] .bb-post__event { background: #12382c; color: #8fd9bd; }

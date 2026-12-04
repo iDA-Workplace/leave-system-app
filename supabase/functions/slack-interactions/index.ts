@@ -142,6 +142,12 @@ const T = {
     sg_from_minimon: '*Minimon*（{date}）',
     sg_truncated: '…（內容較長，完整內容請到系統的「意見箱」查看）',
     sg_has_gif: '_（這則有附 GIF，請到系統的「意見箱」查看）_',
+    rm_confirmed: '✅ 已確認，{when} 會發出。',
+    rm_skipped: '🚫 這次不發。',
+    rm_not_yours: '這則提醒要由發公告的人確認。',
+    rm_gone: '找不到這次提醒（可能已經刪除了）。',
+    rm_changed: '✏️ 這次提醒或公告的內容改過了，會再私訊新的預覽給你確認。',
+    rm_done: '這次提醒已經處理過了，不用再按。',
     sg_followup_submit: '送出補充',
     sg_field_followup: '補充（選填）',
     sg_followup_done: ':white_check_mark: 已送出補充。',
@@ -351,6 +357,12 @@ const T = {
     sg_from_minimon: '*Minimon* ({date})',
     sg_truncated: '… (long message — see the portal’s suggestion box for the full text)',
     sg_has_gif: '_(This message includes a GIF — open the portal’s suggestion box to see it.)_',
+    rm_confirmed: '✅ Confirmed. It will go out at {when}.',
+    rm_skipped: '🚫 This reminder won’t be sent.',
+    rm_not_yours: 'Only the person who posted the announcement can confirm this reminder.',
+    rm_gone: 'This reminder no longer exists (it may have been deleted).',
+    rm_changed: '✏️ The reminder or announcement changed. You’ll get a new preview to confirm.',
+    rm_done: 'This reminder has already been handled.',
     sg_followup_submit: 'Send follow-up',
     sg_field_followup: 'Follow-up (optional)',
     sg_followup_done: ':white_check_mark: Follow-up sent.',
@@ -1641,6 +1653,11 @@ async function handleInteraction(db: SupabaseClient, p: Record<string, any>) {
       return new Response('')
     }
 
+    if (action?.action_id === 'reminder_confirm' || action?.action_id === 'reminder_skip') {
+      background(handleReminderDecision(db, me, lang, p, action.action_id === 'reminder_confirm', String(action.value ?? '')))
+      return new Response('')
+    }
+
     if (String(action?.action_id ?? '').startsWith('massage_')) {
       return handleMassageAction(db, me, lang, p, action)
     }
@@ -2331,6 +2348,38 @@ function suggestionThreadView(lang: Lang, code: string, data: { status: string; 
     title: sgTitle(lang, 'sg_check_title'), submit: sgTitle(lang, 'sg_followup_submit'), close: sgTitle(lang, 'sg_modal_close'),
     blocks,
   }
+}
+
+// ===== 公告的提醒：發公告的人在預覽私訊按「確認發送」／「這次不發」（2026-12） =====
+
+/** 台北時間 12/24 10:00 */
+function reminderWhen(iso: string) {
+  const d = new Date(new Date(iso).getTime() + 8 * 3600 * 1000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`
+}
+
+async function handleReminderDecision(db: SupabaseClient, me: any, lang: Lang, p: Record<string, any>, confirm: boolean, value: string) {
+  const [id, ver] = value.split(':')
+  // 原本的預覽留著，只把按鈕換成一行結果
+  const keep = (line: string) => {
+    const blocks = ((p.message?.blocks ?? []) as { type: string }[]).filter(b => b.type !== 'actions')
+    if (blocks.length && blocks[blocks.length - 1].type === 'context') blocks.pop()
+    return replaceMessage(p.response_url, line, [...blocks, contextLine(line)])
+  }
+  const { data: r } = await db.from('bulletin_reminders').select('id, status, version, send_at, post:bulletin_posts(created_by)')
+    .eq('id', id).maybeSingle()
+  if (!r) return keep(t(lang, 'rm_gone'))
+  if ((r.post as { created_by?: string } | null)?.created_by !== me.id) return keep(t(lang, 'rm_not_yours'))
+  if (String(r.version) !== ver) return keep(t(lang, 'rm_changed'))
+  if (r.status !== 'previewed') return keep(t(lang, 'rm_done'))
+  const patch = confirm
+    ? { status: 'confirmed', confirmed_by: me.id, confirmed_at: new Date().toISOString() }
+    : { status: 'skipped' }
+  const { data: ok } = await db.from('bulletin_reminders').update(patch)
+    .eq('id', id).eq('status', 'previewed').eq('version', Number(ver)).select('id')
+  if (!ok?.length) return keep(t(lang, 'rm_done'))
+  return keep(confirm ? t(lang, 'rm_confirmed', { when: reminderWhen(r.send_at) }) : t(lang, 'rm_skipped'))
 }
 
 async function handleSuggestionCheck(db: SupabaseClient, lang: Lang, p: Record<string, any>) {

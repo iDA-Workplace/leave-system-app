@@ -401,7 +401,7 @@ async function callSlackForm(method: string, params: Record<string, string>): Pr
  * Minimon 的訊息，裡面是這些檔案（圖片直接預覽、文件顯示成檔案卡片）。
  * 需要 Slack App 的 files:write 權限。回傳每個檔案在 Slack 的 id（刪除時用）。
  */
-async function shareFiles(channel: string, files: { name: string; data: Uint8Array }[]): Promise<string[]> {
+async function shareFiles(channel: string, files: { name: string; data: Uint8Array }[], threadTs?: string): Promise<string[]> {
   const ids: string[] = []
   for (const f of files) {
     const up = await callSlackForm('files.getUploadURLExternal', { filename: f.name, length: String(f.data.byteLength) })
@@ -413,6 +413,7 @@ async function shareFiles(channel: string, files: { name: string; data: Uint8Arr
     await callSlackForm('files.completeUploadExternal', {
       files: JSON.stringify(ids.map((id, i) => ({ id, title: files[i].name }))),
       channel_id: channel,
+      ...(threadTs ? { thread_ts: threadTs } : {}),
     })
   }
   return ids
@@ -443,9 +444,12 @@ async function deleteMessage(channel: string, ts: string) {
   }
 }
 
-/** 發到頻道。channel 傳頻道 ID（C 開頭）。 */
-function postToChannel(channel: string, text: string, blocks?: unknown[]) {
-  return callSlack('chat.postMessage', { channel, text, blocks, unfurl_links: false })
+/** 發到頻道。channel 傳頻道 ID（C 開頭）。thread 有給的話，回覆在那則訊息的討論串（broadcast＝同時發到頻道）。 */
+function postToChannel(channel: string, text: string, blocks?: unknown[], thread?: { ts: string; broadcast?: boolean }) {
+  return callSlack('chat.postMessage', {
+    channel, text, blocks, unfurl_links: false,
+    ...(thread ? { thread_ts: thread.ts, reply_broadcast: !!thread.broadcast } : {}),
+  })
 }
 
 /**
@@ -731,6 +735,27 @@ const T = {
     bulletin_for_employee: 'for 員工',
     bulletin_for_admin: 'for 管理員',
     bulletin_for_boss: 'for 老闆',
+    reminder_event_heading: '⏰ *活動提醒：{title}*',
+    reminder_other_heading: '🔔 *提醒：{title}*',
+    reminder_event_text: '⏰ 活動提醒：{title}',
+    reminder_other_text: '🔔 提醒：{title}',
+    reminder_when: '🗓️ {when}',
+    reminder_where: '📍 {where}',
+    reminder_preview_text: '請確認明天要發的提醒：{title}',
+    reminder_preview_heading: '📝 *{when}* 會在 {channels} 發這則提醒，請確認：',
+    reminder_preview_heading_none: '📝 *{when}* 要發這則提醒（這則公告不發到 Slack，只會推播到 App），請確認：',
+    reminder_preview_thread: '（回覆在原公告的討論串）',
+    reminder_preview_thread_broadcast: '（回覆在原公告的討論串，並同時發到頻道）',
+    reminder_btn_confirm: '✅ 確認發送',
+    reminder_btn_edit: '✏️ 到系統修改',
+    reminder_btn_skip: '這次不發',
+    reminder_preview_note: '沒按確認的話，時間到不會發出。',
+    reminder_status_confirmed: '✅ 已確認，{when} 會發出。',
+    reminder_status_skipped: '🚫 這次不發。',
+    reminder_status_expired: '⌛ 時間到了還沒確認，這次提醒沒有發出。',
+    reminder_status_sent: '📣 已經發出了。',
+    reminder_status_changed: '✏️ 這次提醒或公告的內容改了，會再私訊新的預覽給你確認。',
+    reminder_status_cancelled: '🗑️ 公告已刪除，這次提醒取消。',
 
     // 匿名意見箱（2026-12）：只通知「有新意見」，內容不放進 Slack
     suggestion_new_text: '📮 意見箱收到一則新的匿名意見',
@@ -939,6 +964,27 @@ const T = {
     bulletin_for_employee: 'for employees',
     bulletin_for_admin: 'for admins',
     bulletin_for_boss: 'for the boss',
+    reminder_event_heading: '⏰ *Event reminder: {title}*',
+    reminder_other_heading: '🔔 *Reminder: {title}*',
+    reminder_event_text: '⏰ Event reminder: {title}',
+    reminder_other_text: '🔔 Reminder: {title}',
+    reminder_when: '🗓️ {when}',
+    reminder_where: '📍 {where}',
+    reminder_preview_text: 'Please confirm tomorrow’s reminder: {title}',
+    reminder_preview_heading: '📝 This reminder will go to {channels} at *{when}*. Please confirm:',
+    reminder_preview_heading_none: '📝 This reminder is scheduled for *{when}* (this announcement isn’t posted to Slack, so it will only go out as an app notification). Please confirm:',
+    reminder_preview_thread: '(as a reply in the original announcement’s thread)',
+    reminder_preview_thread_broadcast: '(as a reply in the original thread, also sent to the channel)',
+    reminder_btn_confirm: '✅ Confirm',
+    reminder_btn_edit: '✏️ Edit in the portal',
+    reminder_btn_skip: 'Don’t send',
+    reminder_preview_note: 'If you don’t confirm, it won’t be sent.',
+    reminder_status_confirmed: '✅ Confirmed. It will go out at {when}.',
+    reminder_status_skipped: '🚫 This reminder won’t be sent.',
+    reminder_status_expired: '⌛ It wasn’t confirmed in time, so this reminder wasn’t sent.',
+    reminder_status_sent: '📣 Sent.',
+    reminder_status_changed: '✏️ The reminder or announcement changed. You’ll get a new preview to confirm.',
+    reminder_status_cancelled: '🗑️ The announcement was deleted, so this reminder is cancelled.',
 
     suggestion_new_text: '📮 New anonymous suggestion',
     suggestion_new_heading: ':mailbox_with_mail: *The suggestion box has a new anonymous message*',
@@ -1094,6 +1140,8 @@ function weekdayKey(day: number): MsgKey {
 //   suggestion_new              匿名意見箱有新意見或補充（網站、Slack 投稿後呼叫；request_id 隨便帶）→
 //                               Minimon 私訊老闆＋推播，附「查看並回覆」。不帶任何投稿人資訊，內容也不放進 Slack；
 //                               只發資料庫裡「還沒通知過」的，誰來呼叫都不會重複發
+//   bulletin_reminders          公告的提醒（request_id 隨便帶）→ 該私訊預覽的私訊、該發的發、過時沒確認的取消。
+//                               排程每分鐘用 ?scope=reminders 呼叫；網站存完提醒也會呼叫一次（馬上私訊預覽）
 //
 // 新增假期公告（2026-11 使用者決定）：假單一核准（含 HR 代登記）就在群組（SLACK_LEAVE_CHANNEL）
 // 發一則「誰、哪天、請多久、職務代理人」，不用等到前一天、當天的請假名單。
@@ -1144,9 +1192,13 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
 
   try {
+    // 排程（每分鐘）：公告的提醒。排程帶的 body 不是我們的格式，所以先看網址
+    if (new URL(req.url).searchParams.get('scope') === 'reminders') return json(await processReminders(adminClient()))
+
     const { type, request_id } = await req.json()
     const db = adminClient()
 
+    if (type === 'bulletin_reminders') return json(await processReminders(db))
     if (!request_id) return json({ error: '缺少 request_id' }, 400)
     await loadHolidays(db)   // 通知裡的「N 天」要扣國定假日
 
@@ -1475,7 +1527,7 @@ function bulletinFiles(p: BulletinRow): { path: string; name: string }[] {
   return out
 }
 
-async function shareBulletinFiles(db: ReturnType<typeof adminClient>, channel: string, files: { path: string; name: string }[]) {
+async function shareBulletinFiles(db: ReturnType<typeof adminClient>, channel: string, files: { path: string; name: string }[], threadTs?: string) {
   if (!files.length) return []
   const loaded: { path: string; name: string; data: Uint8Array }[] = []
   for (const f of files) {
@@ -1483,7 +1535,7 @@ async function shareBulletinFiles(db: ReturnType<typeof adminClient>, channel: s
     if (error || !data) { console.error('讀取公告檔案失敗', f.path, error?.message); continue }
     loaded.push({ ...f, data: new Uint8Array(await data.arrayBuffer()) })
   }
-  const ids = await shareFiles(channel, loaded.map(f => ({ name: f.name, data: f.data })))
+  const ids = await shareFiles(channel, loaded.map(f => ({ name: f.name, data: f.data })), threadTs)
   return loaded.map((f, i) => ({ path: f.path, id: ids[i] }))
 }
 
@@ -1492,6 +1544,12 @@ async function removeRef(ref: SlackRef) {
     try { await deleteSlackFile(f.id) } catch (e) { console.error('收回公告檔案失敗', e) }
   }
   try { await deleteMessage(ref.channel, ref.ts) } catch (e) { console.error('收回公告訊息失敗', e) }
+}
+
+/** 在訊息最上面放 tag；兩個群組都發時只在活動群組 tag（使用者決定） */
+function addMention<M extends { text: string; blocks: unknown[] }>(p: BulletinRow, ch: string, mention: string, msg: M): M {
+  if (!mention || (bulletinChannels(p).channels.length > 1 && ch !== Deno.env.get('SLACK_EVENT_CHANNEL'))) return msg
+  return { ...msg, text: `${mention} ${msg.text}`, blocks: [section(mention), ...msg.blocks] }
 }
 
 /** 呼叫者（網頁登入的人）是不是管理員、HR 或老闆 */
@@ -1571,11 +1629,7 @@ async function syncBulletin(db: ReturnType<typeof adminClient>, postId: string) 
   // tag：每種類型都可以；兩個群組都發時只在活動群組 tag（使用者決定）。
   // Slack 只有第一次發出時會通知；之後改寫訊息時照樣放著，看起來一致，但不會再通知
   const mention = await mentionLine(db, post)
-  const eventChannel = Deno.env.get('SLACK_EVENT_CHANNEL')
-  const withMention = (ch: string) => {
-    if (!mention || (bulletinChannels(post).channels.length > 1 && ch !== eventChannel)) return msg
-    return { ...msg, text: `${mention} ${msg.text}`, blocks: [section(mention), ...msg.blocks] }
-  }
+  const withMention = (ch: string) => addMention(post, ch, mention, msg)
   const { channels, missing } = bulletinChannels(post)
   const files = bulletinFiles(post)
   const refs: SlackRef[] = [...(post.slack_refs ?? [])]
@@ -1640,13 +1694,21 @@ async function deleteBulletin(db: ReturnType<typeof adminClient>, postId: string
   const { data } = await db.from('bulletin_posts').select(BULLETIN_COLS).eq('id', postId).maybeSingle()
   const post = data as BulletinRow | null
   if (!post) return { skipped: '找不到這則公告' }
+  // 提醒：已經發出的跟著收回；還在等確認的，預覽私訊改成「公告已刪除」
+  const { data: rems } = await db.from('bulletin_reminders').select(REMINDER_COLS).eq('post_id', postId)
+  const reminderPaths: string[] = []
+  for (const r of (rems ?? []) as unknown as ReminderRow[]) {
+    for (const ref of r.slack_refs ?? []) await removeRef(ref)
+    if (['pending', 'previewed', 'confirmed'].includes(r.status)) await markPreview(r, 'reminder_status_cancelled')
+    for (const m of mediaRefs(r.note)) if (m.startsWith('bulletin:')) reminderPaths.push(m.slice(9))
+  }
   const refs = post.slack_refs ?? []
   for (const ref of refs) await removeRef(ref)
   // 舊的公告（還沒搬進 slack_refs 的）
   if (!refs.length && post.slack_channel && post.slack_ts && !['pending', 'hold', 'posted'].includes(post.slack_ts)) {
     try { await deleteMessage(post.slack_channel, post.slack_ts) } catch (e) { console.error('收回公告訊息失敗', e) }
   }
-  const paths = [post.cover_path, ...inlineBulletinPaths(post), ...(post.attachments ?? []).map(a => a?.path)].filter((x): x is string => !!x)
+  const paths = [post.cover_path, ...inlineBulletinPaths(post), ...reminderPaths, ...(post.attachments ?? []).map(a => a?.path)].filter((x): x is string => !!x)
   if (paths.length) {
     const { error } = await db.storage.from('bulletin').remove(paths)
     if (error) console.error('刪除公告檔案失敗', error.message)
@@ -1654,6 +1716,203 @@ async function deleteBulletin(db: ReturnType<typeof adminClient>, postId: string
   const { error } = await db.from('bulletin_posts').delete().eq('id', postId)
   if (error) return { error: error.message }
   return { deleted: true }
+}
+
+// ===== 公告的提醒（2026-12 使用者決定） =====
+//
+//   · 發送日的前一天 09:00（台北）私訊「發這則公告的人」預覽；之後才設的，設好就私訊
+//   · 對方按「確認發送」（slack-interactions）才會發；時間到還沒確認 → 不發（expired）
+//   · 確認後又改了內容 → 資料庫把它放回 pending、版本 +1（migration 20261210），重新預覽
+//   · 發到原公告的群組、沿用 tag；可以回覆在原公告的討論串；App 推播給所有在職同仁
+
+interface ReminderPost extends BulletinRow {
+  event_at: string | null; event_end_at: string | null; location: string | null; created_by: string | null
+  author?: { id: string; slack_user_id: string | null; language: string | null } | null
+}
+interface ReminderRow {
+  id: string; post_id: string; send_at: string; note: string; reply_in_thread: boolean; also_channel: boolean
+  status: string; version: number; preview_ref: { channel?: string; ts?: string; error?: string } | null
+  slack_refs: SlackRef[] | null
+  post?: ReminderPost | null
+}
+
+const REMINDER_COLS = `id, post_id, send_at, note, reply_in_thread, also_channel, status, version, preview_ref, slack_refs,
+  post:bulletin_posts(${BULLETIN_COLS}, event_at, event_end_at, location, created_by,
+    author:users!bulletin_posts_created_by_fkey(id, slack_user_id, language))`
+
+/** 台北時間的 月/日、星期、時:分 */
+function taipeiParts(iso: string) {
+  const d = new Date(new Date(iso).getTime() + 8 * 3600 * 1000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return { md: `${d.getUTCMonth() + 1}/${d.getUTCDate()}`, wd: d.getUTCDay(), hm: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`, day: d.toISOString().slice(0, 10) }
+}
+function reminderDay(iso: string, lang: Lang) {
+  const p = taipeiParts(iso)
+  return lang === 'en' ? `${t(lang, weekdayKey(p.wd))} ${p.md} ` : `${p.md}（${t(lang, weekdayKey(p.wd))}）`
+}
+/** 12/26（五）18:00–21:00；跨天：12/26（五）18:00 – 12/27（六）02:00；沒有結束時間：12/26（五）18:00 */
+export function eventWhen(start: string, end: string | null, lang: Lang) {
+  const s = taipeiParts(start)
+  const head = `${reminderDay(start, lang)}${s.hm}`
+  if (!end) return head
+  const e = taipeiParts(end)
+  return e.day === s.day ? `${head}–${e.hm}` : `${head} – ${reminderDay(end, lang)}${e.hm}`
+}
+const sendWhen = (iso: string, lang: Lang) => `${reminderDay(iso, lang)}${taipeiParts(iso).hm}`
+
+/** 預覽的時間：發送日的前一天 09:00（台北），跟資料庫的 bulletin_reminder_preview_at 一樣 */
+export function previewAt(sendAt: string): Date {
+  const day = taipeiParts(sendAt).day
+  const prev = new Date(`${day}T09:00:00+08:00`)
+  prev.setUTCDate(prev.getUTCDate() - 1)
+  return prev
+}
+
+/** 提醒的內容（群組裡看到的樣子） */
+export function reminderMessage(p: ReminderPost, r: Pick<ReminderRow, 'note'>, lang: Lang) {
+  const title = (lang === 'en' && p.title_en) || p.title
+  const isEvent = p.category === 'event'
+  const lines = [t(lang, isEvent ? 'reminder_event_heading' : 'reminder_other_heading', { title })]
+  if (isEvent && p.event_at) lines.push(t(lang, 'reminder_when', { when: eventWhen(p.event_at, p.event_end_at, lang) }))
+  if (p.location?.trim()) lines.push(t(lang, 'reminder_where', { where: p.location.trim() }))
+  const blocks: unknown[] = [section(lines.join('\n'))]
+  const note = stripMediaLines(r.note)
+  if (note) blocks.push(section(note.length > 2900 ? `${note.slice(0, 2900)}…` : note))
+  const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
+  if (site) blocks.push({ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: t(lang, 'bulletin_btn'), emoji: true }, url: `${site}/?post=${p.id}` }] })
+  for (const m of mediaRefs(r.note).filter(m => /^https:\/\//i.test(m)).slice(0, 10)) blocks.push({ type: 'image', image_url: m, alt_text: 'GIF' })
+  const text = t(lang, isEvent ? 'reminder_event_text' : 'reminder_other_text', { title })
+  return { text, blocks, excerpt: note.replace(/\s+/g, ' ').slice(0, 140) }
+}
+
+/** 給發公告的人看的預覽；status 有給的話，按鈕換成那一行狀態（確認、不發、過時、已發、改了） */
+function previewMessage(r: ReminderRow, lang: Lang, status?: { key: Parameters<typeof t>[1]; when?: string }) {
+  const p = r.post as ReminderPost
+  const { channels } = bulletinChannels(p)
+  const when = sendWhen(r.send_at, lang)
+  const how = r.reply_in_thread ? ` ${t(lang, r.also_channel ? 'reminder_preview_thread_broadcast' : 'reminder_preview_thread')}` : ''
+  const heading = channels.length
+    ? t(lang, 'reminder_preview_heading', { when, channels: channels.map(c => `<#${c}>`).join('、') }) + how
+    : t(lang, 'reminder_preview_heading_none', { when })
+  const msg = reminderMessage(p, r, channelLang())
+  const mention = p.mention_mode === 'channel' ? '@channel' : p.mention_mode === 'people' ? '@…' : ''
+  // 預覽裡不放 Slack 的 tag 語法（私訊裡 tag 也會通知人），只寫出會 tag 誰
+  const preview = msg.blocks.filter(b => (b as { type: string }).type !== 'actions')
+  const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
+  const tail: unknown[] = status
+    ? [contextLine(t(lang, status.key, { when: status.when ?? when }))]
+    : [
+        { type: 'actions', elements: [
+          { type: 'button', style: 'primary', text: { type: 'plain_text', text: t(lang, 'reminder_btn_confirm'), emoji: true },
+            action_id: 'reminder_confirm', value: `${r.id}:${r.version}` },
+          ...(site ? [{ type: 'button', text: { type: 'plain_text', text: t(lang, 'reminder_btn_edit'), emoji: true }, url: `${site}/?post=${p.id}` }] : []),
+          { type: 'button', text: { type: 'plain_text', text: t(lang, 'reminder_btn_skip'), emoji: true },
+            action_id: 'reminder_skip', value: `${r.id}:${r.version}` },
+        ] },
+        contextLine(t(lang, 'reminder_preview_note')),
+      ]
+  return {
+    text: t(lang, 'reminder_preview_text', { title: (lang === 'en' && p.title_en) || p.title }),
+    blocks: [section(heading), ...(mention ? [contextLine(`tag：${mention}`)] : []), { type: 'divider' }, ...preview, { type: 'divider' }, ...tail],
+  }
+}
+
+/** 把預覽私訊改成某個狀態（按鈕拿掉） */
+async function markPreview(r: ReminderRow, key: Parameters<typeof t>[1]) {
+  const ref = r.preview_ref
+  if (!ref?.channel || !ref.ts || !r.post) return
+  const lang = normalizeLang(r.post.author?.language)
+  const m = previewMessage(r, lang, { key })
+  try { await updateMessage(ref.channel, ref.ts, m.text, m.blocks) } catch (e) { console.error('更新提醒預覽失敗', e) }
+}
+
+export async function processReminders(db: ReturnType<typeof adminClient>) {
+  const now = new Date()
+  const soon = new Date(now.getTime() + 48 * 3600 * 1000).toISOString()
+  const { data, error } = await db.from('bulletin_reminders').select(REMINDER_COLS)
+    .in('status', ['pending', 'previewed', 'confirmed']).lt('send_at', soon).order('send_at')
+  if (error) return { error: error.message }
+  const out: Record<string, string> = {}
+  const claim = async (r: ReminderRow, from: string, patch: Record<string, unknown>) => {
+    const { data: ok } = await db.from('bulletin_reminders').update(patch)
+      .eq('id', r.id).eq('status', from).eq('version', r.version).select('id')
+    return !!ok?.length
+  }
+
+  for (const r of (data ?? []) as unknown as ReminderRow[]) {
+    if (!r.post) continue
+    const due = new Date(r.send_at) <= now
+
+    // 1. 時間到了還沒確認 → 不發
+    if (due && (r.status === 'pending' || r.status === 'previewed')) {
+      if (await claim(r, r.status, { status: 'expired' })) { await markPreview(r, 'reminder_status_expired'); out[r.id] = 'expired' }
+      continue
+    }
+
+    // 2. 前一天 09:00 到了 → 私訊發公告的人預覽（之前預覽過的舊版改成「內容改了」）
+    if (r.status === 'pending' && previewAt(r.send_at) <= now) {
+      if (!(await claim(r, 'pending', { status: 'previewed', preview_ref: null }))) continue
+      await markPreview(r, 'reminder_status_changed')
+      const author = r.post.author
+      if (!author?.slack_user_id) {
+        await db.from('bulletin_reminders').update({ preview_ref: { error: 'no_slack' } }).eq('id', r.id)
+        out[r.id] = 'no_slack'
+        continue
+      }
+      const lang = normalizeLang(author.language)
+      const m = previewMessage({ ...r, status: 'previewed' }, lang)
+      try {
+        const res = await dmUser(author.slack_user_id, m.text, m.blocks)
+        await db.from('bulletin_reminders').update({ preview_ref: { channel: String(res.channel), ts: String(res.ts) } }).eq('id', r.id)
+        await pushToUsers([author.id], { title: m.text, body: (r.post.title_en && lang === 'en' ? r.post.title_en : r.post.title) },
+          { url: `/?post=${r.post_id}`, tag: `reminder-${r.id}` })
+        out[r.id] = 'previewed'
+      } catch (e) {
+        await db.from('bulletin_reminders').update({ preview_ref: { error: (e as Error).message } }).eq('id', r.id)
+        out[r.id] = `preview failed: ${(e as Error).message}`
+      }
+      continue
+    }
+
+    // 3. 已確認、時間到 → 發
+    if (r.status === 'confirmed' && due) {
+      if (!(await claim(r, 'confirmed', { status: 'sending' }))) continue
+      out[r.id] = await sendReminder(db, r)
+    }
+  }
+  return out
+}
+
+async function sendReminder(db: ReturnType<typeof adminClient>, r: ReminderRow): Promise<string> {
+  const post = r.post as ReminderPost
+  const msg = reminderMessage(post, r, channelLang())
+  const mention = await mentionLine(db, post)
+  const { channels } = bulletinChannels(post)
+  const files = mediaRefs(r.note).filter(m => m.startsWith('bulletin:')).map(m => ({ path: m.slice(9), name: m.split('/').pop()?.replace(/^\d+-/, '') || 'image' }))
+  const refs: SlackRef[] = []
+  const errors: string[] = []
+  for (const ch of channels) {
+    const parent = r.reply_in_thread ? (post.slack_refs ?? []).find(x => x.channel === ch)?.ts : undefined
+    const m = addMention(post, ch, mention, msg)
+    try {
+      const res = await postToChannel(ch, m.text, m.blocks, parent ? { ts: parent, broadcast: r.also_channel } : undefined)
+      const ref: SlackRef = { channel: String(res.channel), ts: String(res.ts), files: [] }
+      refs.push(ref)
+      try { ref.files = await shareBulletinFiles(db, ch, files, parent) } catch (e) { errors.push(`${ch} files: ${(e as Error).message}`) }
+    } catch (e) {
+      errors.push(`${ch}: ${(e as Error).message}`)
+    }
+  }
+  const failed = channels.length > 0 && refs.length === 0
+  await db.from('bulletin_reminders').update({
+    status: failed ? 'failed' : 'sent', sent_at: failed ? null : new Date().toISOString(), slack_refs: refs, error: errors.join('; ') || null,
+  }).eq('id', r.id)
+  if (failed) return `failed: ${errors.join('; ')}`
+  await markPreview(r, 'reminder_status_sent')
+  const { data: people } = await db.from('users').select('id').or('is_active.is.null,is_active.eq.true')
+  await pushToUsers((people ?? []).map(p => p.id), { title: msg.text, body: msg.excerpt || post.title },
+    { url: `/?post=${post.id}`, tag: `reminder-${r.id}` })
+  return errors.length ? `sent (${errors.join('; ')})` : 'sent'
 }
 
 /** 核准（含 HR 代登記）之後的群組公告：請假 → 新增假期公告；在家工作 → 照舊，只在當天補發。 */

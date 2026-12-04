@@ -3,8 +3,8 @@ import { Button, ConfirmDialog, Dialog } from '../ui'
 import { useToast } from '../../context/ToastContext'
 import { useLanguage } from '../../context/LanguageContext'
 import {
-  bulletinFileUrl, deleteBulletin, isBulletinEditor, isExpired, markBulletinRead, postBody, postTitle,
-  resolveBulletinRef, shortDate, shortDateTime,
+  bulletinFileUrl, deleteBulletin, eventRange, isBulletinEditor, isExpired, markBulletinRead, postBody, postTitle,
+  resolveBulletinRef, shortDate,
 } from '../../lib/bulletin'
 import { CategoryChip } from './BulletinBoard'
 import RichText from '../rich/RichText'
@@ -86,8 +86,9 @@ export default function BulletinPostDialog({ post, userProfile, onClose, onEdit 
           </div>
 
           {post.event_at && (
-            <div className="bb-post__event">🗓️ {t('bulletin_event_at', { when: shortDateTime(post.event_at, lang) })}</div>
+            <div className="bb-post__event">🗓️ {t('bulletin_event_at', { when: eventRange(post.event_at, post.event_end_at, lang) })}</div>
           )}
+          {post.location && <div className="bb-post__event">📍 {t('bulletin_location_at', { where: post.location })}</div>}
 
           <RichText className="bb-post__body" text={postBody(post, lang)} resolve={resolveBulletinRef} />
 
