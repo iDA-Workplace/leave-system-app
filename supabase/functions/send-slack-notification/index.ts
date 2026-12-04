@@ -329,12 +329,25 @@ interface BulletinRow {
   items?: { zh?: string; en?: string; audience?: string; kind?: string }[] | null
   slack_target?: string | null
   slack_refs?: SlackRef[] | null
+  mention_mode?: string | null
+  mention_user_ids?: string[] | null
 }
 
 /** 一則公告在某個 Slack 群組的訊息，以及跟著分享的檔案 */
 interface SlackRef { channel: string; ts: string; files?: { path: string; id: string }[] }
 
-const BULLETIN_COLS = 'id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts, slack_target, slack_refs'
+const BULLETIN_COLS = 'id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts, slack_target, slack_refs, mention_mode, mention_user_ids'
+
+/**
+ * 要 tag 的人（2026-12 使用者決定）：@channel 或指定同仁（用系統帳號找 Slack ID，沒填的略過）。
+ * 回傳放在訊息最上面的那一行；不 tag 的話回傳空字串。
+ */
+async function mentionLine(db: ReturnType<typeof adminClient>, p: BulletinRow): Promise<string> {
+  if (p.mention_mode === 'channel') return '<!channel>'
+  if (p.mention_mode !== 'people' || !p.mention_user_ids?.length) return ''
+  const { data } = await db.from('users').select('slack_user_id').in('id', p.mention_user_ids)
+  return (data ?? []).map(u => u.slack_user_id).filter(Boolean).map(id => `<@${id}>`).join(' ')
+}
 
 /**
  * 公告要發到哪些群組（2026-12 使用者決定）：制度、系統更新 → 請假群組；活動 → 活動群組；
@@ -452,6 +465,14 @@ async function syncBulletin(db: ReturnType<typeof adminClient>, postId: string) 
 
   const lang = channelLang()
   const msg = bulletinMessage(post, lang)
+  // tag：每種類型都可以；兩個群組都發時只在活動群組 tag（使用者決定）。
+  // Slack 只有第一次發出時會通知；之後改寫訊息時照樣放著，看起來一致，但不會再通知
+  const mention = await mentionLine(db, post)
+  const eventChannel = Deno.env.get('SLACK_EVENT_CHANNEL')
+  const withMention = (ch: string) => {
+    if (!mention || (bulletinChannels(post).channels.length > 1 && ch !== eventChannel)) return msg
+    return { ...msg, text: `${mention} ${msg.text}`, blocks: [section(mention), ...msg.blocks] }
+  }
   const { channels, missing } = bulletinChannels(post)
   const files = bulletinFiles(post)
   const refs: SlackRef[] = [...(post.slack_refs ?? [])]
@@ -467,7 +488,8 @@ async function syncBulletin(db: ReturnType<typeof adminClient>, postId: string) 
     const ref = kept.find(r => r.channel === ch)
     try {
       if (!ref) {
-        const res = await postToChannel(ch, msg.text, msg.blocks)
+        const m = withMention(ch)
+        const res = await postToChannel(ch, m.text, m.blocks)
         const posted: SlackRef = { channel: String(res.channel), ts: String(res.ts), files: [] }
         next.push(posted)
         results[ch] = 'posted'
@@ -475,7 +497,8 @@ async function syncBulletin(db: ReturnType<typeof adminClient>, postId: string) 
         try { posted.files = await shareBulletinFiles(db, ch, files) } catch (e) { results[`${ch}_files`] = `failed: ${(e as Error).message}` }
         continue
       }
-      await updateMessage(ref.channel, ref.ts, msg.text, msg.blocks)
+      const m = withMention(ref.channel)
+      await updateMessage(ref.channel, ref.ts, m.text, m.blocks)
       // 附件有增減：拿掉的收回、新的分享（新的會出現在頻道比較下面的位置）
       const have = ref.files ?? []
       const wantPaths = new Set(files.map(f => f.path))

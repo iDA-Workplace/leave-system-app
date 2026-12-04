@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
 import { Button, Dialog, Select, TextField, Textarea } from '../ui'
 import { useToast } from '../../context/ToastContext'
@@ -35,6 +35,8 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
     event_at: toLocalInput(post?.event_at),
     link_url: post?.link_url || '',
     slack_target: post?.slack_target || '',
+    mention_mode: post?.mention_mode || 'none',
+    mention_user_ids: post?.mention_user_ids || [],
   }))
   const [showEn, setShowEn] = useState(!!(post?.title_en || post?.body_en))
   const [cover, setCover] = useState(post?.cover_path ? { path: post.cover_path, name: t('bulletin_cover_current') } : null)
@@ -42,6 +44,17 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
   const [pendingCover, setPendingCover] = useState(null)
   const [pendingFiles, setPendingFiles] = useState([])
   const [saving, setSaving] = useState(false)
+  const [people, setPeople] = useState([])
+  const [peopleQuery, setPeopleQuery] = useState('')
+
+  // 「指定同仁」的名單：在職同仁（沒填 Slack ID 的標示出來、不能選）
+  useEffect(() => {
+    let alive = true
+    supabase.from('users').select('id, full_name, department, slack_user_id')
+      .or('is_active.is.null,is_active.eq.true').order('full_name')
+      .then(({ data }) => { if (alive) setPeople(data || []) })
+    return () => { alive = false }
+  }, [])
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
 
   function pickFiles(list, single) {
@@ -57,6 +70,7 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
     if (!form.title.trim() || !form.body.trim()) { showToast(t('bulletin_err_required'), { tone: 'error' }); return }
     if (form.link_url.trim() && !/^https?:\/\//i.test(form.link_url.trim())) { showToast(t('bulletin_err_link'), { tone: 'error' }); return }
     if (form.category === 'other' && !form.slack_target) { showToast(t('bulletin_err_target'), { tone: 'error' }); return }
+    if (form.mention_mode === 'people' && form.mention_user_ids.length === 0) { showToast(t('bulletin_err_mention'), { tone: 'error' }); return }
     setSaving(true)
     const removed = []
     try {
@@ -83,6 +97,8 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
         event_at: form.category === 'event' && form.event_at ? new Date(form.event_at).toISOString() : null,
         link_url: form.link_url.trim() || null,
         slack_target: form.category === 'other' ? form.slack_target : null,
+        mention_mode: form.slack_target === 'none' && form.category === 'other' ? 'none' : form.mention_mode,
+        mention_user_ids: form.mention_mode === 'people' ? form.mention_user_ids : [],
         cover_path: coverPath,
         attachments: [...files, ...uploaded],
       }
@@ -136,6 +152,56 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
             <div className="bb-route__now">➜ {t('bulletin_route_now', { channel: t(form.category === 'event' ? 'bulletin_target_event' : 'bulletin_target_leave') })}</div>
           )}
           {post && <div className="bb-route__note">{t('bulletin_route_edit_note')}</div>}
+
+          {!(form.category === 'other' && form.slack_target === 'none') && (
+            <div className="bb-mention">
+              <div className="bb-route__pick" role="radiogroup" aria-label={t('bulletin_mention')}>
+                <span className="ui-field__label">{t('bulletin_mention')}</span>
+                {['none', 'channel', 'people'].map(v => (
+                  <label key={v} className="ui-checkbox">
+                    <input type="radio" name="bb-mention" checked={form.mention_mode === v} onChange={() => set('mention_mode', v)} />
+                    <span>{t(`bulletin_mention_${v}`)}</span>
+                  </label>
+                ))}
+              </div>
+              {form.mention_mode === 'people' && (
+                <div className="bb-people">
+                  <input className="bb-search bb-people__search" type="search" value={peopleQuery} placeholder={t('bulletin_mention_search')}
+                    onChange={e => setPeopleQuery(e.target.value)} />
+                  {form.mention_user_ids.length > 0 && (
+                    <div className="bb-people__chosen">
+                      {form.mention_user_ids.map(id => {
+                        const u = people.find(x => x.id === id)
+                        return (
+                          <button key={id} type="button" className="bb-people__chip"
+                            onClick={() => set('mention_user_ids', form.mention_user_ids.filter(x => x !== id))}>
+                            @{u?.full_name || '…'} ✕
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                  <div className="bb-people__list">
+                    {people
+                      .filter(u => !peopleQuery.trim() || `${u.full_name} ${u.department || ''}`.toLowerCase().includes(peopleQuery.trim().toLowerCase()))
+                      .map(u => (
+                        <label key={u.id} className={`ui-checkbox bb-people__row${u.slack_user_id ? '' : ' bb-people__row--off'}`}>
+                          <input type="checkbox" disabled={!u.slack_user_id} checked={form.mention_user_ids.includes(u.id)}
+                            onChange={e => set('mention_user_ids', e.target.checked
+                              ? [...form.mention_user_ids, u.id]
+                              : form.mention_user_ids.filter(x => x !== u.id))} />
+                          <span>{u.full_name}{u.department ? `（${u.department}）` : ''}{u.slack_user_id ? '' : ` — ${t('bulletin_mention_no_slack')}`}</span>
+                        </label>
+                      ))}
+                  </div>
+                </div>
+              )}
+              <div className="bb-route__note">
+                {form.category === 'other' && form.slack_target === 'both' ? `${t('bulletin_mention_both_note')} ` : ''}
+                {t(post ? 'bulletin_mention_edit_note' : 'bulletin_mention_note')}
+              </div>
+            </div>
+          )}
         </div>
         <TextField label={t('bulletin_title')} required value={form.title} maxLength={120} onChange={e => set('title', e.target.value)} />
         <Textarea label={t('bulletin_body')} required rows={8} value={form.body} onChange={e => set('body', e.target.value)}
