@@ -12,7 +12,7 @@ export const BULLETIN_MAX_FILE = 10 * 1024 * 1024
 export const BULLETIN_EVENT = 'bulletin-changed'
 
 const POST_SELECT = `
-  id, category, title, title_en, body, body_en, items, cover_path, attachments, link_url, event_at, event_end_at, location,
+  id, category, title, title_en, body, body_en, items, cover_path, attachments, link_url, link_label, link_label_en, event_at, event_end_at, location,
   pinned, expires_at, published_at, updated_at, created_by, seed_key, slack_ts, slack_target, mention_mode, mention_user_ids,
   author:users!bulletin_posts_created_by_fkey(full_name)
 `
@@ -96,6 +96,11 @@ export async function deleteBulletin(postId) {
   const { data, error } = await supabase.functions.invoke('send-slack-notification', { body: { type: 'bulletin_delete', request_id: postId } })
   if (error || data?.error) throw new Error(data?.error || error?.message || 'delete failed')
   notifyBulletinChanged()
+}
+
+/** 連結按鈕上的字：發公告的人自己填的（英文介面有英文就用英文）；舊公告沒填就是「開啟連結」 */
+export function linkLabel(post, lang, t) {
+  return (lang === 'en' && post.link_label_en) || post.link_label || t('bulletin_open_link')
 }
 
 /** 顯示用：英文介面有英文就用英文 */
