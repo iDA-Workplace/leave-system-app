@@ -3,7 +3,7 @@ import { Button, ConfirmDialog, Dialog } from '../ui'
 import { useToast } from '../../context/ToastContext'
 import { useLanguage } from '../../context/LanguageContext'
 import {
-  bulletinFileUrl, deleteBulletin, eventRange, isBulletinEditor, isExpired, markBulletinRead, postBody, postTitle,
+  bulletinFileUrl, deleteBulletin, eventRange, isBulletinEditor, linkLabel, isExpired, markBulletinRead, postBody, postTitle,
   resolveBulletinRef, shortDate,
 } from '../../lib/bulletin'
 import { CategoryChip } from './BulletinBoard'
@@ -110,7 +110,7 @@ export default function BulletinPostDialog({ post, userProfile, onClose, onEdit 
 
           {post.link_url && (
             <a className="bb-post__link" href={post.link_url} target="_blank" rel="noreferrer">
-              🔗 {post.category === 'event' ? t('bulletin_signup') : t('bulletin_open_link')}
+              {linkLabel(post, lang, t)}
             </a>
           )}
 

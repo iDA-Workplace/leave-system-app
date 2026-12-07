@@ -43,6 +43,8 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
     event_end_at: toLocalInput(post?.event_end_at),
     location: post?.location || '',
     link_url: post?.link_url || '',
+    link_label: post?.link_label || '',
+    link_label_en: post?.link_label_en || '',
     slack_target: post?.slack_target || '',
     mention_mode: post?.mention_mode || 'none',
     mention_user_ids: post?.mention_user_ids || [],
@@ -109,6 +111,7 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
   async function save() {
     if (!form.title.trim() || !form.body.trim()) { showToast(t('bulletin_err_required'), { tone: 'error' }); return }
     if (form.link_url.trim() && !/^https?:\/\//i.test(form.link_url.trim())) { showToast(t('bulletin_err_link'), { tone: 'error' }); return }
+    if (form.link_url.trim() && !form.link_label.trim()) { showToast(t('bulletin_err_link_label'), { tone: 'error' }); return }
     if (form.category === 'other' && !form.slack_target) { showToast(t('bulletin_err_target'), { tone: 'error' }); return }
     if (form.mention_mode === 'people' && form.mention_user_ids.length === 0) { showToast(t('bulletin_err_mention'), { tone: 'error' }); return }
     if (form.category === 'event' && form.event_end_at && !form.event_at) { showToast(t('bulletin_err_end_without_start'), { tone: 'error' }); return }
@@ -154,6 +157,8 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
         event_end_at: form.category === 'event' && form.event_at && form.event_end_at ? new Date(form.event_end_at).toISOString() : null,
         location: form.category === 'event' ? (form.location.trim() || null) : null,
         link_url: form.link_url.trim() || null,
+        link_label: form.link_url.trim() ? form.link_label.trim() : null,
+        link_label_en: form.link_url.trim() ? (form.link_label_en.trim() || null) : null,
         slack_target: form.category === 'other' ? form.slack_target : null,
         mention_mode: form.slack_target === 'none' && form.category === 'other' ? 'none' : form.mention_mode,
         mention_user_ids: form.mention_mode === 'people' ? form.mention_user_ids : [],
@@ -292,6 +297,14 @@ export default function BulletinEditor({ post, userProfile, onClose, onSaved }) 
         )}
         <TextField type="url" label={t('bulletin_link')} value={form.link_url} placeholder="https://" onChange={e => set('link_url', e.target.value)}
           helper={t('bulletin_link_hint')} />
+        {form.link_url.trim() && (
+          <div className="bb-editor__row">
+            <TextField label={t('bulletin_link_label')} required value={form.link_label} maxLength={30} placeholder={t('bulletin_link_label_placeholder')}
+              onChange={e => set('link_label', e.target.value)} helper={t('bulletin_link_label_hint')} />
+            <TextField label={t('bulletin_link_label_en')} value={form.link_label_en} maxLength={30} placeholder="Sign up"
+              onChange={e => set('link_label_en', e.target.value)} helper={t('bulletin_link_label_en_hint')} />
+          </div>
+        )}
 
         <div className="bb-editor__row">
           <label className="ui-checkbox">

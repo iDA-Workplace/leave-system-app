@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { Button, Skeleton } from '../ui'
 import { useLanguage } from '../../context/LanguageContext'
 import {
-  BULLETIN_CATEGORIES, BULLETIN_EVENT, announcePendingUpdates, fetchBulletin, isBulletinEditor, isExpired, postTitle, shortDate, shortDateTime,
+  BULLETIN_CATEGORIES, BULLETIN_EVENT, announcePendingUpdates, fetchBulletin, isBulletinEditor, isExpired, linkLabel, postTitle, shortDate, shortDateTime,
 } from '../../lib/bulletin'
 import BulletinPostDialog from './BulletinPostDialog'
 import BulletinEditor from './BulletinEditor'
@@ -207,7 +207,7 @@ export default function BulletinBoard({ userProfile }) {
                     <div className="bb-event__when">{shortDateTime(p.event_at, lang)}</div>
                     <button type="button" className="bb-event__title" onClick={() => setOpenId(p.id)}>{postTitle(p, lang)}</button>
                     {p.link_url
-                      ? <a className="bb-link" href={p.link_url} target="_blank" rel="noreferrer">{t('bulletin_signup')} →</a>
+                      ? <a className="bb-link" href={p.link_url} target="_blank" rel="noreferrer">{linkLabel(p, lang, t)} →</a>
                       : <button type="button" className="bb-link" onClick={() => setOpenId(p.id)}>{t('bulletin_details')} →</button>}
                   </article>
                 ))}

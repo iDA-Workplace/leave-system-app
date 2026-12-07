@@ -727,7 +727,6 @@ const T = {
     bulletin_text: '新公告：{title}',
     bulletin_heading: ':mega: *新公告｜{category}*\n*{title}*',
     bulletin_btn: '查看公告',
-    bulletin_btn_signup: '📝 報名',
     bulletin_btn_link: '🔗 開啟連結',
     bulletin_note: '完整內容請到系統首頁的「公告欄」查看。',
     bulletin_update_text: '{title}',
@@ -958,7 +957,6 @@ const T = {
     bulletin_text: 'New announcement: {title}',
     bulletin_heading: ':mega: *New announcement | {category}*\n*{title}*',
     bulletin_btn: 'Open',
-    bulletin_btn_signup: '📝 Sign up',
     bulletin_btn_link: '🔗 Open link',
     bulletin_note: 'See the full announcement on the bulletin board on the portal home page.',
     bulletin_update_text: '{title}',
@@ -1464,12 +1462,13 @@ interface BulletinRow {
   mention_mode?: string | null
   mention_user_ids?: string[] | null
   link_url?: string | null
+  link_label?: string | null
 }
 
 /** 一則公告在某個 Slack 群組的訊息，以及跟著分享的檔案 */
 interface SlackRef { channel: string; ts: string; files?: { path: string; id: string }[] }
 
-const BULLETIN_COLS = 'id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts, slack_target, slack_refs, mention_mode, mention_user_ids, link_url'
+const BULLETIN_COLS = 'id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts, slack_target, slack_refs, mention_mode, mention_user_ids, link_url, link_label'
 
 /**
  * 要 tag 的人（2026-12 使用者決定）：@channel 或指定同仁（用系統帳號找 Slack ID，沒填的略過）。
@@ -1553,14 +1552,16 @@ async function removeRef(ref: SlackRef) {
 
 /**
  * 公告的按鈕（2026-12 使用者決定）：有連結（例如報名表）的話，Slack 上直接放一顆按鈕連過去，
- * 不用先點「查看公告」到系統裡；活動叫「報名」，其他叫「開啟連結」。再來才是「查看公告」。
+ * 不用先點「查看公告」到系統裡。按鈕上的字由發公告的人自己填（「報名」「點餐」…），
+ * 舊公告沒填就寫「開啟連結」。再來才是「查看公告」。
+ * 群組訊息只有一種語言，用中文的按鈕文字（英文的只在網站英文介面顯示）。
  */
 function bulletinButtons(p: BulletinRow, lang: Lang): unknown[] {
   const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
   const link = (p.link_url ?? '').trim()
   const elements: unknown[] = []
   if (/^https?:\/\//i.test(link)) {
-    elements.push({ type: 'button', style: 'primary', text: { type: 'plain_text', text: t(lang, p.category === 'event' ? 'bulletin_btn_signup' : 'bulletin_btn_link'), emoji: true }, url: link.slice(0, 3000) })
+    elements.push({ type: 'button', style: 'primary', text: { type: 'plain_text', text: (p.link_label ?? '').trim().slice(0, 75) || t(lang, 'bulletin_btn_link'), emoji: true }, url: link.slice(0, 3000) })
   }
   if (site) elements.push({ type: 'button', text: { type: 'plain_text', text: t(lang, 'bulletin_btn'), emoji: true }, url: `${site}/?post=${p.id}` })
   return elements.length ? [{ type: 'actions', elements }] : []
