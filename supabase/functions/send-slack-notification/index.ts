@@ -337,12 +337,13 @@ interface BulletinRow {
   slack_refs?: SlackRef[] | null
   mention_mode?: string | null
   mention_user_ids?: string[] | null
+  link_url?: string | null
 }
 
 /** 一則公告在某個 Slack 群組的訊息，以及跟著分享的檔案 */
 interface SlackRef { channel: string; ts: string; files?: { path: string; id: string }[] }
 
-const BULLETIN_COLS = 'id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts, slack_target, slack_refs, mention_mode, mention_user_ids'
+const BULLETIN_COLS = 'id, category, title, title_en, body, body_en, items, cover_path, attachments, slack_channel, slack_ts, slack_target, slack_refs, mention_mode, mention_user_ids, link_url'
 
 /**
  * 要 tag 的人（2026-12 使用者決定）：@channel 或指定同仁（用系統帳號找 Slack ID，沒填的略過）。
@@ -424,6 +425,21 @@ async function removeRef(ref: SlackRef) {
   try { await deleteMessage(ref.channel, ref.ts) } catch (e) { console.error('收回公告訊息失敗', e) }
 }
 
+/**
+ * 公告的按鈕（2026-12 使用者決定）：有連結（例如報名表）的話，Slack 上直接放一顆按鈕連過去，
+ * 不用先點「查看公告」到系統裡；活動叫「報名」，其他叫「開啟連結」。再來才是「查看公告」。
+ */
+function bulletinButtons(p: BulletinRow, lang: Lang): unknown[] {
+  const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
+  const link = (p.link_url ?? '').trim()
+  const elements: unknown[] = []
+  if (/^https?:\/\//i.test(link)) {
+    elements.push({ type: 'button', style: 'primary', text: { type: 'plain_text', text: t(lang, p.category === 'event' ? 'bulletin_btn_signup' : 'bulletin_btn_link'), emoji: true }, url: link.slice(0, 3000) })
+  }
+  if (site) elements.push({ type: 'button', text: { type: 'plain_text', text: t(lang, 'bulletin_btn'), emoji: true }, url: `${site}/?post=${p.id}` })
+  return elements.length ? [{ type: 'actions', elements }] : []
+}
+
 /** 在訊息最上面放 tag；兩個群組都發時只在活動群組 tag（使用者決定） */
 function addMention<M extends { text: string; blocks: unknown[] }>(p: BulletinRow, ch: string, mention: string, msg: M): M {
   if (!mention || (bulletinChannels(p).channels.length > 1 && ch !== Deno.env.get('SLACK_EVENT_CHANNEL'))) return msg
@@ -467,11 +483,8 @@ function bulletinMessage(p: BulletinRow, lang: Lang) {
       : [items.map(line).join('\n')]
     for (const g of groups) blocks.push(section(g.slice(0, 2900)))
   }
-  if (site) {
-    blocks.push({ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: t(lang, 'bulletin_btn'), emoji: true }, url: `${site}/?post=${p.id}` }] })
-  } else {
-    blocks.push(contextLine(t(lang, 'bulletin_note')))
-  }
+  blocks.push(...bulletinButtons(p, lang))
+  if (!site) blocks.push(contextLine(t(lang, 'bulletin_note')))
   // 內文裡貼的網路 GIF（例如 GIPHY）：直接顯示在公告下方；上傳的圖另外分享成檔案
   for (const r of mediaRefs(rawBody).filter(r => /^https:\/\//i.test(r)).slice(0, 10)) {
     blocks.push({ type: 'image', image_url: r, alt_text: 'GIF' })
@@ -656,8 +669,7 @@ export function reminderMessage(p: ReminderPost, r: Pick<ReminderRow, 'note'>, l
   const blocks: unknown[] = [section(lines.join('\n'))]
   const note = stripMediaLines(r.note)
   if (note) blocks.push(section(note.length > 2900 ? `${note.slice(0, 2900)}…` : note))
-  const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
-  if (site) blocks.push({ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: t(lang, 'bulletin_btn'), emoji: true }, url: `${site}/?post=${p.id}` }] })
+  blocks.push(...bulletinButtons(p, lang))
   for (const m of mediaRefs(r.note).filter(m => /^https:\/\//i.test(m)).slice(0, 10)) blocks.push({ type: 'image', image_url: m, alt_text: 'GIF' })
   const text = t(lang, isEvent ? 'reminder_event_text' : 'reminder_other_text', { title })
   return { text, blocks, excerpt: note.replace(/\s+/g, ' ').slice(0, 140) }
