@@ -42,13 +42,22 @@ export default function MilestoneBar({ userProfile }) {
   )
 }
 
-/** 進度條本體（首頁、編輯畫面的預覽共用）。handle 有給的話換成可以拖拉的把手（編輯用） */
+/**
+ * 進度條本體（首頁、編輯畫面的預覽共用）。handle 有給的話換成可以拖拉的把手（編輯用）。
+ * 手機（2026-12 使用者選 M3「只標重點」）：里程碑是線上的小點＋%，只有「剛達成」和「下一站」顯示 emoji；
+ * 其他的點一下才跳出 emoji 和文字；不標目前位置的紅圈（看標題旁的大數字）。電腦版照舊（X 款）。
+ */
 export function MilestoneTrack({ year, t, lang, actions = null, handle = null, trackRef = null, trackProps = null, preview = false }) {
+  const [open, setOpen] = useState(null)
   const points = year.points || []
   const max = scaleMax(points)
   const be = breakevenPct(points)
   const cur = Number(year.current_pct)
   const at = posOf(cur, max)
+  const reached = points.filter(p => Number(p.pct) <= cur)
+  const justDone = reached.length ? Number(reached[reached.length - 1].pct) : null
+  const next = points.find(p => Number(p.pct) > cur)
+  const nextPct = next ? Number(next.pct) : null
   return (
     <section className={`ms-bar${preview ? ' ms-bar--preview' : ''}`} aria-label={year.title}>
       <div className="ms-bar__ttl">
@@ -64,14 +73,21 @@ export function MilestoneTrack({ year, t, lang, actions = null, handle = null, t
         </div>
         {points.map(p => {
           const pct = Number(p.pct)
-          const cls = [cur >= pct ? 'is-done' : '', be != null && pct > be ? 'is-gold' : ''].join(' ')
+          const cls = [
+            cur >= pct ? 'is-done' : '', be != null && pct > be ? 'is-gold' : '',
+            pct === justDone || pct === nextPct ? 'is-key' : '', open === pct ? 'is-open' : '',
+          ].join(' ')
+          const desc = `${fmtPct(pct)} ${p.emoji || ''} ${p.label || ''}`.trim()
           return (
-            <div key={p.id || `n-${pct}`} className={`ms-m ${cls}`} style={{ left: `${posOf(pct, max)}%` }}
-              title={`${fmtPct(pct)} ${p.emoji || ''} ${p.label || ''}`.trim()}>
-              <div className="ms-m__c">{p.emoji || <i />}</div>
-              <div className="ms-m__p">{fmtPct(pct)}</div>
-              {p.label && <div className="ms-m__q">{p.label}</div>}
-            </div>
+            <button key={p.id || `n-${pct}`} type="button" className={`ms-m ${cls}`} style={{ left: `${posOf(pct, max)}%` }}
+              title={desc} aria-label={desc} onClick={() => setOpen(o => (o === pct ? null : pct))}>
+              <span className="ms-m__c">{p.emoji || <i />}</span>
+              <span className="ms-m__e" aria-hidden="true">{p.emoji}</span>
+              <span className="ms-m__dot" aria-hidden="true" />
+              <span className="ms-m__p">{fmtPct(pct)}</span>
+              {p.label && <span className="ms-m__q">{p.label}</span>}
+              {open === pct && (p.emoji || p.label) && <span className="ms-m__tip">{`${p.emoji || ''} ${p.label || ''}`.trim()}</span>}
+            </button>
           )
         })}
         {handle || (
