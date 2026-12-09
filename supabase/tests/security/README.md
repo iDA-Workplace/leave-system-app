@@ -37,6 +37,8 @@ psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/96_suggestion_encrypt
 psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/97_rich_media_tests.sql
 # 或者（另開一個資料庫，00 → 10 → 90 → 98）：20261210 公告的提醒（17 項）
 psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/98_bulletin_reminders_tests.sql
+# 或者（另開一個資料庫，00 → 10 → 99）：20261212 年度業績里程碑「升級之路」（20 項）
+psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/99_milestones_tests.sql
 ```
 
 最後會列出每一項 PASS／FAIL；有任何 FAIL 會以錯誤結束。

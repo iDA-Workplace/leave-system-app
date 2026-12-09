@@ -4,6 +4,8 @@
   --bb-policy: #3b6fd8; --bb-update: var(--ref-primary-40, #fc4237); --bb-event: #1f9d74; --bb-other: var(--sys-color-tertiary);
 }
 .bb-toolbar { display: flex; justify-content: space-between; align-items: center; min-height: 32px; }
+.bb-toolbar--ms { gap: var(--space-200); align-items: center; }
+@media (max-width: 720px) { .bb-toolbar--ms { flex-direction: column; align-items: stretch; } .bb-toolbar--ms > .ui-btn { align-self: flex-end; } }
 .bb-back, .bb-link, .bb-more {
   border: none; background: none; padding: 0; cursor: pointer; text-decoration: none;
   color: var(--sys-color-primary); font: 600 13px/18px var(--font-family-base);

@@ -1,0 +1,80 @@
+/* 升級之路（2026-12，X 款：白底＋圓章坐在細線上） */
+.ms-bar {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-300);
+  padding: 10px 22px 8px; border-radius: 14px;
+  background: var(--sys-color-surface-container-lowest); border: 1px solid var(--sys-color-outline-variant);
+}
+.ms-bar--loading { min-height: 96px; background: var(--sys-color-surface-container); border-color: transparent; }
+.ms-bar--preview { padding: 10px 14px 6px; }
+.ms-bar__ttl { min-width: 150px; display: grid; gap: 1px; }
+.ms-bar__title { font: 700 16px/22px var(--font-family-base); color: var(--sys-color-on-surface); }
+.ms-bar__big { font: 700 30px/34px var(--font-family-base); color: var(--sys-color-primary); }
+.ms-bar__upd { font: 11px/16px var(--font-family-base); color: var(--sys-color-on-surface-variant); }
+.ms-bar__actions { display: flex; gap: 10px; margin-top: 2px; }
+.ms-bar__btn { border: none; background: none; padding: 0; cursor: pointer; text-decoration: none;
+  font: 600 12px/18px var(--font-family-base); color: var(--sys-color-primary); }
+.ms-bar__btn:hover { text-decoration: underline; }
+
+.ms-trk { position: relative; flex: 1; min-width: 0; height: 86px; margin: 0 24px; }
+.ms-trk--drag { cursor: pointer; touch-action: none; }
+.ms-trk__base { position: absolute; left: 0; right: 0; top: 36px; height: 5px; border-radius: 99px; background: var(--sys-color-surface-container-high); overflow: hidden; }
+.ms-trk__gold { position: absolute; right: 0; top: 0; bottom: 0;
+  background: repeating-linear-gradient(45deg, #ffe7a8, #ffe7a8 6px, #fff3d6 6px, #fff3d6 12px); }
+.ms-trk__fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: linear-gradient(90deg, #fc4237, #ff8a5c); transition: width .25s ease; }
+
+.ms-m { position: absolute; top: 23px; transform: translateX(-50%); text-align: center; white-space: nowrap; }
+.ms-m__c { width: 30px; height: 30px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; font-size: 15px; line-height: 1;
+  background: var(--sys-color-surface-container-lowest); border: 2px solid #d4d4d8; }
+.ms-m__c i { width: 8px; height: 8px; border-radius: 50%; background: #d4d4d8; }
+.ms-m.is-done .ms-m__c { border-color: #fc4237; background: #fff5f4; }
+.ms-m.is-done .ms-m__c i { background: #fc4237; }
+.ms-m.is-gold .ms-m__c { border-color: #f5a524; background: #fffaf0; }
+.ms-m.is-gold .ms-m__c i { background: #f5a524; }
+.ms-m__p { margin-top: 4px; font: 700 12px/16px var(--font-family-base); color: var(--sys-color-on-surface); }
+.ms-m__q { font: 11px/14px var(--font-family-base); color: var(--sys-color-on-surface-variant); }
+
+.ms-trk__flag { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; z-index: 2;
+  padding: 1px 8px; border-radius: 7px; background: var(--sys-color-on-surface); color: var(--sys-color-surface);
+  font: 700 12px/18px var(--font-family-base); }
+.ms-trk__flag::after { content: ''; position: absolute; left: 50%; bottom: -5px; margin-left: -5px;
+  border: 5px solid transparent; border-top-color: var(--sys-color-on-surface); border-bottom: 0; }
+.ms-trk__pin { position: absolute; top: 32px; transform: translateX(-50%); width: 13px; height: 13px; border-radius: 50%; z-index: 2;
+  background: #fc4237; border: 3px solid var(--sys-color-surface-container-lowest); box-shadow: 0 0 0 2px #fc4237; transition: left .25s ease; }
+.ms-trk__handle { position: absolute; top: 25px; transform: translateX(-50%); width: 28px; height: 28px; border-radius: 50%; z-index: 3; padding: 0; cursor: grab;
+  background: #fff; border: 5px solid #fc4237; box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+.ms-trk__handle:focus-visible { outline: 3px solid var(--sys-color-primary); outline-offset: 2px; }
+
+/* 編輯 */
+.ms-editor { display: grid; gap: var(--space-200); }
+.ms-editor__row { display: flex; gap: var(--space-200); flex-wrap: wrap; align-items: flex-start; }
+.ms-editor__row > * { flex: 1; min-width: 160px; }
+.ms-editor__row > .ui-btn, .ms-editor__row > .bb-link { flex: 0 0 auto; min-width: 0; align-self: center; }
+.ms-editor__points { display: grid; gap: var(--space-100); }
+.ms-editor__hint { font: 12px/16px var(--font-family-base); color: var(--sys-color-on-surface-variant); }
+.ms-point { display: grid; grid-template-columns: 96px 64px 1fr auto 28px; gap: var(--space-100); align-items: center; }
+.ms-point input:not([type='radio']) { width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--sys-color-outline-variant);
+  background: var(--sys-color-surface-container-lowest); color: var(--sys-color-on-surface); font: 14px/20px var(--font-family-base); }
+.ms-point__pct { display: flex; align-items: center; gap: 4px; font: 600 14px/20px var(--font-family-base); }
+.ms-point__emoji { text-align: center; }
+.ms-point__be { white-space: nowrap; }
+.ms-point__del { border: none; background: none; cursor: pointer; color: var(--sys-color-on-surface-variant); font-size: 16px; }
+.ms-point__del:hover { color: var(--sys-color-error, #c0392b); }
+.ms-celebrate__lead { margin: 0; font: 15px/22px var(--font-family-base); color: var(--sys-color-on-surface); }
+
+:root[data-theme='dark'] .ms-m.is-done .ms-m__c { background: #3a1513; }
+:root[data-theme='dark'] .ms-m.is-gold .ms-m__c { background: #3a2c0c; }
+:root[data-theme='dark'] .ms-trk__gold { background: repeating-linear-gradient(45deg, #5a4513, #5a4513 6px, #3a2c0c 6px, #3a2c0c 12px); }
+
+/* 手機：只顯示 emoji 和 %（使用者決定），標題區放上面 */
+@media (max-width: 720px) {
+  .ms-bar { flex-direction: column; align-items: stretch; gap: var(--space-100); padding: 12px 14px 8px; }
+  .ms-bar__ttl { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+  .ms-bar__big { font-size: 24px; line-height: 28px; }
+  .ms-trk { flex: none; margin: 0 14px; height: 74px; }
+  .ms-m__q { display: none; }
+  .ms-m__c { width: 24px; height: 24px; font-size: 12px; }
+  .ms-m { top: 26px; }
+  .ms-m__p { font-size: 10px; }
+  .ms-point { grid-template-columns: 84px 54px 1fr 28px; }
+  .ms-point__be { grid-column: 1 / -1; }
+}
