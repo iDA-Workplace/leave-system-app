@@ -7,6 +7,7 @@ import {
 } from '../../lib/bulletin'
 import BulletinPostDialog from './BulletinPostDialog'
 import BulletinEditor from './BulletinEditor'
+import MilestoneBar from '../milestones/MilestoneBar'
 import './Bulletin.css'
 
 /**
@@ -86,10 +87,10 @@ export default function BulletinBoard({ userProfile }) {
   const shown = shownId && (data.posts.find(p => p.id === shownId) || null)
 
   const header = (
-    <div className="bb-toolbar">
+    <div className={`bb-toolbar${showAll ? '' : ' bb-toolbar--ms'}`}>
       {showAll
         ? <button type="button" className="bb-back" onClick={() => setShowAll(false)}>← {t('bulletin_back')}</button>
-        : <span />}
+        : <MilestoneBar userProfile={userProfile} />}
       {editor && <Button size="sm" onClick={() => setEditing('new')}>＋ {t('bulletin_new')}</Button>}
     </div>
   )

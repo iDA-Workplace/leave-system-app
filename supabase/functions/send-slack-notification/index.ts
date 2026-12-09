@@ -13,6 +13,9 @@
 //   suggestion_new              匿名意見箱有新意見或補充（網站、Slack 投稿後呼叫；request_id 隨便帶）→
 //                               Minimon 私訊老闆＋推播，附「查看並回覆」。不帶任何投稿人資訊，內容也不放進 Slack；
 //                               只發資料庫裡「還沒通知過」的，誰來呼叫都不會重複發
+//   milestone_announce          升級之路「恭喜達標」（request_id = 年度 id；body 另帶 text、mention_mode、mention_user_ids）→
+//                               老闆在網站上確認要發才會呼叫：發到活動群組（SLACK_EVENT_CHANNEL）＋App 推播給所有在職同仁。
+//                               只有老闆能發：這裡會用呼叫者的登入身分再確認一次
 //   bulletin_reminders          公告的提醒（request_id 隨便帶）→ 該私訊預覽的私訊、該發的發、過時沒確認的取消。
 //                               排程每分鐘用 ?scope=reminders 呼叫；網站存完提醒也會呼叫一次（馬上私訊預覽）
 //
@@ -73,7 +76,8 @@ Deno.serve(async (req) => {
     // 排程（每分鐘）：公告的提醒。排程帶的 body 不是我們的格式，所以先看網址
     if (new URL(req.url).searchParams.get('scope') === 'reminders') return json(await processReminders(adminClient()))
 
-    const { type, request_id } = await req.json()
+    const payload = await req.json()
+    const { type, request_id } = payload
     const db = adminClient()
 
     if (type === 'bulletin_reminders') return json(await processReminders(db))
@@ -85,6 +89,10 @@ Deno.serve(async (req) => {
     if (type === 'leave_announce') return json({ channel: await syncAnnouncement(db, request_id, 'create') })
     if (type === 'bulletin_published') return json(await syncBulletin(db, request_id))
     if (type === 'suggestion_new') return json(await notifyBossSuggestions(db))
+    if (type === 'milestone_announce') {
+      if (!(await callerIsBoss(db, req))) return json({ error: '只有老闆可以發恭喜達標' }, 403)
+      return json(await announceMilestone(db, request_id, payload))
+    }
     if (type === 'bulletin_delete') {
       if (!(await callerIsBulletinEditor(db, req))) return json({ error: '只有管理員、HR、老闆可以刪除公告' }, 403)
       return json(await deleteBulletin(db, request_id))
@@ -806,6 +814,57 @@ async function sendReminder(db: ReturnType<typeof adminClient>, r: ReminderRow):
   await pushToUsers((people ?? []).map(p => p.id), { title: msg.text, body: msg.excerpt || post.title },
     { url: `/?post=${post.id}`, tag: `reminder-${r.id}` })
   return errors.length ? `sent (${errors.join('; ')})` : 'sent'
+}
+
+// ===== 升級之路：恭喜達標（2026-12 使用者決定） =====
+// 老闆把達成率調過 50% 以上的新里程碑時，網站會跳出「恭喜達標」視窗，讓老闆決定要不要發、發什麼字、tag 誰。
+// 要發的話：活動群組＋App 推播。公告欄不新增。
+
+async function callerIsBoss(db: ReturnType<typeof adminClient>, req: Request): Promise<boolean> {
+  const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '')
+  if (!token) return false
+  const { data: auth } = await db.auth.getUser(token)
+  if (!auth?.user) return false
+  const { data: u } = await db.from('users').select('role, is_active').eq('id', auth.user.id).maybeSingle()
+  return !!u && u.is_active !== false && u.role === 'boss'
+}
+
+/** Slack 的 mrkdwn：使用者打的 & < > 要跳脫，才不會被當成 tag 或連結語法 */
+const slackEscape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+export async function announceMilestone(db: ReturnType<typeof adminClient>, yearId: string, p: Record<string, unknown>) {
+  const text = String(p.text ?? '').trim().slice(0, 2900)
+  if (!text) return { error: '公告內容是空的' }
+  const { data: year } = await db.from('milestone_years').select('id, title').eq('id', yearId).maybeSingle()
+  if (!year) return { error: '找不到這個年度' }
+  const channel = Deno.env.get('SLACK_EVENT_CHANNEL')
+  const results: Record<string, unknown> = {}
+  const lang = channelLang()
+  const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
+  const mention = await mentionLine(db, {
+    mention_mode: String(p.mention_mode ?? 'none'),
+    mention_user_ids: Array.isArray(p.mention_user_ids) ? (p.mention_user_ids as string[]) : [],
+  } as BulletinRow)
+  const blocks: unknown[] = [
+    ...(mention ? [section(mention)] : []),
+    section(slackEscape(text)),
+    ...(site ? [{ type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: t(lang, 'milestone_btn', { title: year.title }), emoji: true }, url: `${site}/` }] }] : []),
+  ]
+  const firstLine = text.split('\n')[0].slice(0, 140)
+  if (channel) {
+    try {
+      const res = await postToChannel(channel, `${mention ? `${mention} ` : ''}${firstLine}`, blocks)
+      results.slack = { channel: res.channel, ts: res.ts }
+    } catch (e) {
+      results.slack = `failed: ${(e as Error).message}`
+    }
+  } else {
+    results.slack = 'missing SLACK_EVENT_CHANNEL'
+  }
+  const { data: people } = await db.from('users').select('id').or('is_active.is.null,is_active.eq.true')
+  results.push = await pushToUsers((people ?? []).map(u => u.id), { title: t(lang, 'milestone_push_title', { title: year.title }), body: firstLine },
+    { url: '/', tag: `milestone-${yearId}` })
+  return results
 }
 
 /** 核准（含 HR 代登記）之後的群組公告：請假 → 新增假期公告；在家工作 → 照舊，只在當天補發。 */

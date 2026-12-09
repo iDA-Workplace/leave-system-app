@@ -1,0 +1,43 @@
+/* 升級之路：年度報表（2026-12） */
+.msr { display: grid; gap: var(--space-200); --ms-chart-bg: var(--sys-color-surface-container-lowest); --ms-chart-grid: var(--sys-color-surface-container-high);
+  --ms-chart-muted: var(--sys-color-on-surface-variant); --ms-chart-text: var(--sys-color-on-surface); --ms-chart-axis: var(--sys-color-outline-variant); }
+.msr-tools { display: flex; gap: var(--space-150); align-items: flex-end; flex-wrap: wrap; }
+.msr-tools .ui-field { min-width: 160px; }
+.msr-note { margin: 0; font: 12px/18px var(--font-family-base); color: var(--sys-color-on-surface-variant); }
+.msr-print { display: grid; gap: var(--space-200); }
+.msr-print__title { display: none; }
+.msr-card { display: grid; gap: var(--space-150); }
+.msr-h { margin: 0; font: 700 16px/22px var(--font-family-base); color: var(--sys-color-on-surface); }
+.msr-head { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-200); flex-wrap: wrap; }
+.msr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-200); }
+.msr-table-wrap { overflow-x: auto; }
+.msr-table { width: 100%; border-collapse: collapse; font: 14px/20px var(--font-family-base); color: var(--sys-color-on-surface); }
+.msr-table th { text-align: left; font-weight: 600; font-size: 12px; color: var(--sys-color-on-surface-variant); padding: 6px 10px; border-bottom: 1px solid var(--sys-color-outline-variant); white-space: nowrap; }
+.msr-table td { padding: 8px 10px; border-bottom: 1px solid var(--sys-color-outline-variant); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.msr-table--small { font-size: 13px; }
+.msr-sub { font-size: 12px; color: var(--sys-color-on-surface-variant); }
+.msr-up { color: #137a4d; font-weight: 600; }
+.msr-down { color: #b3261e; font-weight: 600; }
+:root[data-theme='dark'] .msr-up { color: #8fd9bd; }
+:root[data-theme='dark'] .msr-down { color: #f5aaa5; }
+.msr-empty { margin: 0; padding: var(--space-300) 0; text-align: center; color: var(--sys-color-on-surface-variant); font: 14px/20px var(--font-family-base); }
+
+.ms-chart { position: relative; }
+.ms-chart svg { display: block; }
+.ms-chart__tip { position: absolute; top: 4px; transform: translateX(-50%); pointer-events: none; white-space: nowrap; z-index: 2;
+  padding: 4px 10px; border-radius: 8px; background: var(--sys-color-on-surface); color: var(--sys-color-surface); font: 600 12px/18px var(--font-family-base); }
+
+@media (max-width: 900px) { .msr-grid { grid-template-columns: 1fr; } }
+
+/* 列印／存成 PDF：只印報表本身（同 Review.css 的做法） */
+@media print {
+  body :not(:has(.msr-print)):not(.msr-print):not(.msr-print *) { display: none !important; }
+  body :has(.msr-print) { position: static !important; display: block !important; overflow: visible !important; width: auto !important;
+    height: auto !important; max-width: none !important; margin: 0 !important; padding: 0 !important; background: none !important; border: 0 !important; box-shadow: none !important; }
+  .msr-print { display: block; color: #18181b; --ms-chart-bg: #fff; --ms-chart-grid: #ececee; --ms-chart-muted: #72708f; --ms-chart-text: #18181b; --ms-chart-axis: #c7c6d2; }
+  .msr-print__title { display: block; font: 700 20px/28px var(--font-family-base); margin: 0 0 12px; }
+  .msr-print .msr-card { break-inside: avoid; margin-bottom: 16px; border: 1px solid #ddd; }
+  .msr-print .msr-head .ui-field { display: none !important; }
+  .msr-grid { display: block; }
+  .ms-chart__tip { display: none !important; }
+}
