@@ -22,7 +22,9 @@
   background: repeating-linear-gradient(45deg, #ffe7a8, #ffe7a8 6px, #fff3d6 6px, #fff3d6 12px); }
 .ms-trk__fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: linear-gradient(90deg, #fc4237, #ff8a5c); transition: width .25s ease; }
 
-.ms-m { position: absolute; top: 23px; transform: translateX(-50%); text-align: center; white-space: nowrap; }
+.ms-m { position: absolute; top: 23px; transform: translateX(-50%); text-align: center; white-space: nowrap;
+  display: flex; flex-direction: column; align-items: center; padding: 0; border: none; background: none; font: inherit; color: inherit; cursor: default; }
+.ms-m__e, .ms-m__dot, .ms-m__tip { display: none; }
 .ms-m__c { width: 30px; height: 30px; margin: 0 auto; border-radius: 50%; display: grid; place-items: center; font-size: 15px; line-height: 1;
   background: var(--sys-color-surface-container-lowest); border: 2px solid #d4d4d8; }
 .ms-m__c i { width: 8px; height: 8px; border-radius: 50%; background: #d4d4d8; }
@@ -70,11 +72,24 @@
   .ms-bar { flex-direction: column; align-items: stretch; gap: var(--space-100); padding: 12px 14px 8px; }
   .ms-bar__ttl { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
   .ms-bar__big { font-size: 24px; line-height: 28px; }
-  .ms-trk { flex: none; margin: 0 14px; height: 74px; }
-  .ms-m__q { display: none; }
-  .ms-m__c { width: 24px; height: 24px; font-size: 12px; }
-  .ms-m { top: 26px; }
-  .ms-m__p { font-size: 10px; }
+  /* M3 只標重點：小點＋%；剛達成、下一站顯示 emoji；其他點一下才看得到 emoji 和文字；不放目前位置的紅圈 */
+  .ms-trk { flex: none; margin: 0 14px; height: 58px; }
+  .ms-trk__base { top: 23px; height: 4px; }
+  .ms-trk__flag, .ms-trk__pin { display: none; }
+  .ms-m { top: 0; cursor: pointer; }
+  .ms-m__c, .ms-m__q { display: none; }
+  .ms-m__e { display: block; height: 16px; font-size: 13px; line-height: 16px; visibility: hidden; }
+  .ms-m.is-key .ms-m__e { visibility: visible; }
+  .ms-m__dot { display: block; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: #d4d4d8; }
+  .ms-m.is-done .ms-m__dot { background: #fc4237; }
+  .ms-m.is-gold .ms-m__dot { background: #f5a524; }
+  .ms-m.is-key .ms-m__dot { width: 12px; height: 12px; margin-top: 3px; margin-bottom: -2px; }
+  .ms-m__p { margin-top: 5px; font-size: 10px; line-height: 14px; }
+  .ms-m__tip { display: block; position: absolute; bottom: calc(100% - 12px); left: 50%; transform: translateX(-50%); z-index: 3;
+    padding: 3px 8px; border-radius: 8px; white-space: nowrap; background: var(--sys-color-on-surface); color: var(--sys-color-surface);
+    font: 600 12px/18px var(--font-family-base); box-shadow: 0 2px 8px rgba(0, 0, 0, .2); }
+  .ms-m.is-open .ms-m__e { visibility: hidden; }
+  .ms-trk__handle { top: 11px; }
   .ms-point { grid-template-columns: 84px 54px 1fr 28px; }
   .ms-point__be { grid-column: 1 / -1; }
 }

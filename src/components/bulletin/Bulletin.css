@@ -165,3 +165,14 @@
   .bb-top { grid-template-columns: 1fr; }
   .bb-search { margin-left: 0; width: 100%; }
 }
+
+/* 系統更新草稿（2026-12，只有發布人看得到） */
+.bb-drafts { display: flex; align-items: center; justify-content: space-between; gap: var(--space-150); flex-wrap: wrap;
+  padding: var(--space-150) var(--space-200); border-radius: 12px; border: 1px dashed var(--sys-color-primary);
+  background: var(--sys-color-surface-container-lowest); font: 600 14px/20px var(--font-family-base); color: var(--sys-color-on-surface); }
+.bb-draft-item { display: grid; grid-template-columns: auto 1fr; gap: var(--space-150); padding: var(--space-150); border-radius: 12px;
+  border: 1px solid var(--sys-color-outline-variant); background: var(--sys-color-surface-container-low); }
+.bb-draft-item--off { opacity: .55; }
+.bb-draft-item__pick { align-self: start; white-space: nowrap; }
+.bb-draft-item__fields { display: grid; gap: var(--space-100); min-width: 0; }
+@media (max-width: 720px) { .bb-draft-item { grid-template-columns: 1fr; } }
