@@ -730,6 +730,11 @@ const T = {
     bulletin_btn_link: '🔗 開啟連結',
     milestone_btn: '查看「{title}」',
     milestone_push_title: '🎉 恭喜達標｜{title}',
+    milestone_intro_text: '公告欄新增了「升級之路」，只有你可以編輯',
+    milestone_intro_heading: ':wave: *老闆好！首頁公告欄最上面新增了「升級之路」* :checkered_flag:\n全公司都看得到今年的業績達成率和各個里程碑；*只有你可以編輯*。',
+    milestone_intro_steps: '*怎麼編輯*\n1. 打開系統首頁的「公告欄」，在升級之路標題下方按「✏️ 編輯」\n2. *目前達成率*：拖拉進度條上的圓形把手，或直接輸入數字（可以到小數一位；超過最後一個里程碑也可以）\n3. *里程碑*：每個里程碑的 %、emoji、文字都可以改，也可以新增、刪除；選一個當「損益平衡點」，它之後的里程碑會變成金色（Bonus）\n4. *年度目標金額*（選填）：只有你看得到，年度報表會用它算實際業績；同仁只看得到 %\n5. 按「儲存」。如果這次跨過 50% 以上的新里程碑，會跳出「恭喜達標」視窗：你可以修改文字、選擇要 tag 誰，決定要不要發到活動群組＋推播給大家（也可以選不發）',
+    milestone_intro_more: '*其他*\n• 「📊 年度報表」：各年度達成率、實際業績與去年的比較（含圖表），可以匯出 Excel（選某一年或全部）或存成 PDF\n• 新的一年：在編輯視窗按「開始新年度」，舊年度會以當下的達成率結算並保留紀錄，新年度從 0% 開始',
+    milestone_intro_btn: '打開升級之路',
     bulletin_note: '完整內容請到系統首頁的「公告欄」查看。',
     bulletin_update_text: '{title}',
     bulletin_update_heading: '*{title}*',
@@ -962,6 +967,11 @@ const T = {
     bulletin_btn_link: '🔗 Open link',
     milestone_btn: 'See {title}',
     milestone_push_title: '🎉 Milestone reached | {title}',
+    milestone_intro_text: 'The new Road Map is on the bulletin board, and only you can edit it',
+    milestone_intro_heading: ':wave: *Hi! The new Road Map is now at the top of the bulletin board on the home page* :checkered_flag:\nEveryone can see this year’s sales progress and milestones, *but only you can edit it*.',
+    milestone_intro_steps: '*How to edit*\n1. Open the bulletin board on the portal home page and tap “✏️ Edit” under the Road Map title\n2. *Progress*: drag the round handle on the bar, or type a number (one decimal place; it can go past the last milestone)\n3. *Milestones*: change the %, emoji or text of any milestone, or add and remove them. Pick one as the break-even point; milestones after it turn gold (bonus)\n4. *Yearly target* (optional): only you can see it. The yearly report uses it to work out actual sales; colleagues only see the %\n5. Tap “Save”. If you pass a new milestone at 50% or above, a “Milestone reached” window opens: you can edit the message, choose who to tag, and decide whether to post it to the event channel with an app notification (or not post at all)',
+    milestone_intro_more: '*More*\n• “📊 Yearly report”: achievement and actual sales by year, compared with the previous year (with charts). Export it to Excel (one year or all) or save it as a PDF\n• New year: tap “Start a new year” in the edit window. The current year closes at its current rate and stays on record, and the new year starts at 0%',
+    milestone_intro_btn: 'Open the Road Map',
     bulletin_note: 'See the full announcement on the bulletin board on the portal home page.',
     bulletin_update_text: '{title}',
     bulletin_update_heading: '*{title}*',
@@ -1202,7 +1212,10 @@ Deno.serve(async (req) => {
 
   try {
     // 排程（每分鐘）：公告的提醒。排程帶的 body 不是我們的格式，所以先看網址
-    if (new URL(req.url).searchParams.get('scope') === 'reminders') return json(await processReminders(adminClient()))
+    const scope = new URL(req.url).searchParams.get('scope')
+    if (scope === 'reminders') return json(await processReminders(adminClient()))
+    // 一次性：Minimon 私訊老闆升級之路的編輯方式（migration 20261213_milestone_intro_dm.sql 執行時呼叫）
+    if (scope === 'milestone_intro') return json(await milestoneIntro(adminClient()))
 
     const payload = await req.json()
     const { type, request_id } = payload
@@ -1955,6 +1968,27 @@ async function callerIsBoss(db: ReturnType<typeof adminClient>, req: Request): P
   if (!auth?.user) return false
   const { data: u } = await db.from('users').select('role, is_active').eq('id', auth.user.id).maybeSingle()
   return !!u && u.is_active !== false && u.role === 'boss'
+}
+
+/**
+ * 升級之路上線（2026-12-09 使用者決定）：系統更新公告只寫「同仁看得到達成率」；
+ * 老闆的編輯方式由 Minimon 私訊老闆。只發一次（app_once 記著），誰來呼叫都不會重複發。
+ */
+export async function milestoneIntro(db: ReturnType<typeof adminClient>) {
+  const { error } = await db.from('app_once').insert({ key: 'milestone_intro_dm' })
+  if (error) return { skipped: '已經私訊過了（或 app_once 還沒建立）', detail: error.message }
+  const { data: bosses } = await db.from('users').select('id, slack_user_id, language')
+    .eq('role', 'boss').or('is_active.is.null,is_active.eq.true')
+  const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
+  return await dmManyLocalized(toRecipients(bosses ?? []), (lang) => ({
+    text: t(lang, 'milestone_intro_text'),
+    blocks: [
+      section(t(lang, 'milestone_intro_heading')),
+      section(t(lang, 'milestone_intro_steps')),
+      section(t(lang, 'milestone_intro_more')),
+      ...(site ? [{ type: 'actions', elements: [{ type: 'button', style: 'primary', text: { type: 'plain_text', text: t(lang, 'milestone_intro_btn'), emoji: true }, url: `${site}/` }] }] : []),
+    ],
+  }), { url: '/', tag: 'milestone-intro' })
 }
 
 /** Slack 的 mrkdwn：使用者打的 & < > 要跳脫，才不會被當成 tag 或連結語法 */

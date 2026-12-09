@@ -74,7 +74,10 @@ Deno.serve(async (req) => {
 
   try {
     // 排程（每分鐘）：公告的提醒。排程帶的 body 不是我們的格式，所以先看網址
-    if (new URL(req.url).searchParams.get('scope') === 'reminders') return json(await processReminders(adminClient()))
+    const scope = new URL(req.url).searchParams.get('scope')
+    if (scope === 'reminders') return json(await processReminders(adminClient()))
+    // 一次性：Minimon 私訊老闆升級之路的編輯方式（migration 20261213_milestone_intro_dm.sql 執行時呼叫）
+    if (scope === 'milestone_intro') return json(await milestoneIntro(adminClient()))
 
     const payload = await req.json()
     const { type, request_id } = payload
@@ -827,6 +830,27 @@ async function callerIsBoss(db: ReturnType<typeof adminClient>, req: Request): P
   if (!auth?.user) return false
   const { data: u } = await db.from('users').select('role, is_active').eq('id', auth.user.id).maybeSingle()
   return !!u && u.is_active !== false && u.role === 'boss'
+}
+
+/**
+ * 升級之路上線（2026-12-09 使用者決定）：系統更新公告只寫「同仁看得到達成率」；
+ * 老闆的編輯方式由 Minimon 私訊老闆。只發一次（app_once 記著），誰來呼叫都不會重複發。
+ */
+export async function milestoneIntro(db: ReturnType<typeof adminClient>) {
+  const { error } = await db.from('app_once').insert({ key: 'milestone_intro_dm' })
+  if (error) return { skipped: '已經私訊過了（或 app_once 還沒建立）', detail: error.message }
+  const { data: bosses } = await db.from('users').select('id, slack_user_id, language')
+    .eq('role', 'boss').or('is_active.is.null,is_active.eq.true')
+  const site = (Deno.env.get('SITE_URL') ?? '').trim().replace(/\/+$/, '')
+  return await dmManyLocalized(toRecipients(bosses ?? []), (lang) => ({
+    text: t(lang, 'milestone_intro_text'),
+    blocks: [
+      section(t(lang, 'milestone_intro_heading')),
+      section(t(lang, 'milestone_intro_steps')),
+      section(t(lang, 'milestone_intro_more')),
+      ...(site ? [{ type: 'actions', elements: [{ type: 'button', style: 'primary', text: { type: 'plain_text', text: t(lang, 'milestone_intro_btn'), emoji: true }, url: `${site}/` }] }] : []),
+    ],
+  }), { url: '/', tag: 'milestone-intro' })
 }
 
 /** Slack 的 mrkdwn：使用者打的 & < > 要跳脫，才不會被當成 tag 或連結語法 */
