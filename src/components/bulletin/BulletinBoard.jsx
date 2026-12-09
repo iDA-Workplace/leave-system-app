@@ -8,6 +8,7 @@ import {
 import BulletinPostDialog from './BulletinPostDialog'
 import BulletinEditor from './BulletinEditor'
 import MilestoneBar from '../milestones/MilestoneBar'
+import ReleaseDrafts from './ReleaseDrafts'
 import './Bulletin.css'
 
 /**
@@ -154,6 +155,7 @@ export default function BulletinBoard({ userProfile }) {
   return (
     <div className="bb">
       {header}
+      <ReleaseDrafts />
       {active.length === 0 ? (
         <div className="bb-panel bb-empty-box">
           <div className="bb-empty-box__icon">📭</div>
