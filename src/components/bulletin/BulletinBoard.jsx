@@ -77,9 +77,12 @@ export default function BulletinBoard({ userProfile }) {
 
   const sorted = [...active].sort((a, b) => (b.pinned - a.pinned) || (new Date(b.published_at) - new Date(a.published_at)))
   const since = now.getTime() - FOCUS_DAYS * 86400000
-  let focus = active.filter(p => new Date(p.published_at).getTime() >= since)
-  if (focus.length < FOCUS_MIN) focus = active.slice(0, FOCUS_MIN)
-  focus = focus.slice(0, FOCUS_MAX)
+  // 焦點：置頂的放最上面（2026-12 使用者決定，跟右邊「最新公告」一致），其餘照近期新到舊
+  const pinned = active.filter(p => p.pinned)
+  const others = active.filter(p => !p.pinned)
+  let recent = others.filter(p => new Date(p.published_at).getTime() >= since)
+  if (pinned.length + recent.length < FOCUS_MIN) recent = others.slice(0, Math.max(0, FOCUS_MIN - pinned.length))
+  const focus = [...pinned, ...recent].slice(0, FOCUS_MAX)
   const latest = sorted.slice(0, LATEST_MAX)
   const events = active
     .filter(p => p.category === 'event' && p.event_at && new Date(p.event_at) >= new Date(now.getFullYear(), now.getMonth(), now.getDate()))
@@ -175,6 +178,7 @@ export default function BulletinBoard({ userProfile }) {
                   <li key={p.id}>
                     <button type="button" className="bb-headline" onClick={() => setOpenId(p.id)}>
                       <CategoryChip category={p.category} />
+                      {p.pinned && <span className="bb-pin" aria-label={t('bulletin_pinned')}>📌</span>}
                       <span className={`bb-headline__title${unread(p) ? ' bb-headline__title--unread' : ''}`}>{postTitle(p, lang)}</span>
                       {unread(p) && <span className="bb-dot" aria-label={t('bulletin_unread')} />}
                       <span className="bb-date">{shortDate(p.published_at, lang)}</span>

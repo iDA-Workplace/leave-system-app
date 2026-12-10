@@ -14,6 +14,16 @@
  */
 export const RELEASE_DRAFTS = [
   {
+    seed_key: 'release-2026-12-09-pinned-focus',
+    title: '✨ What\'s New in the iDA App：置頂公告更顯眼',
+    title_en: '✨ What\'s New in the iDA App: Pinned Posts Stand Out',
+    body: '',
+    body_en: '',
+    items: [
+      { kind: 'new', audience: 'employee', zh: '置頂的公告在公告欄的「本週焦點」也會排在最上面，並標上 📌', en: 'Pinned posts now also appear at the top of “This week” on the bulletin board, marked with 📌' },
+    ],
+  },
+  {
     seed_key: 'release-2026-12-09-milestones',
     title: '✨ What\'s New in the iDA App：iDA升級之路',
     title_en: '✨ What\'s New in the iDA App: The iDA Road Map',
