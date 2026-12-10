@@ -184,7 +184,32 @@ export function smtpConfig(): SmtpConfig | null {
 }
 
 /** 連線方式（測試時換成假的寄信伺服器） */
-let smtpConnect: (host: string, port: number) => Promise<CalConn> = (hostname, port) => Deno.connectTls({ hostname, port })
+/**
+ * 公司郵件伺服器的憑證（2026-12）：伺服器沒有把「中繼憑證」一起給，系統會判定 UnknownIssuer。
+ * 把 IT 給的憑證（PEM，-----BEGIN CERTIFICATE----- 開頭；可以好幾張接在一起，也可以整段轉成 base64 一行）
+ * 放進 Edge Function Secrets 的 SMTP_CA_CERT，系統就會多認得它（原本公認的發證單位照樣認得）。
+ * 憑證是公開的資料，不是密碼。
+ */
+export function smtpCaCerts(raw = Deno.env.get('SMTP_CA_CERT') ?? ''): string[] {
+  let text = raw.trim()
+  if (!text) return []
+  if (!text.includes('-----BEGIN')) {
+    try { text = calDec.decode(Uint8Array.from(atob(text.replace(/\s+/g, '')), c => c.charCodeAt(0))) } catch { return [] }
+  }
+  // Secrets 有時把換行存成「\n」兩個字：換回真的換行
+  text = text.replace(/\\n/g, '\n')
+  const certs = text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? []
+  return certs.map(c => {
+    // 憑證內容如果被壓成一行（空白分隔），整理回標準格式
+    const body = c.replace(/-----(BEGIN|END) CERTIFICATE-----/g, '').replace(/\s+/g, '')
+    return `-----BEGIN CERTIFICATE-----\n${(body.match(/.{1,64}/g) ?? []).join('\n')}\n-----END CERTIFICATE-----\n`
+  })
+}
+
+let smtpConnect: (host: string, port: number) => Promise<CalConn> = (hostname, port) => {
+  const caCerts = smtpCaCerts()
+  return Deno.connectTls(caCerts.length ? { hostname, port, caCerts } : { hostname, port })
+}
 export function setSmtpConnect(fn: typeof smtpConnect) { smtpConnect = fn }
 
 export async function sendMail(cfg: SmtpConfig, from: string, to: string, message: string, connect = smtpConnect) {
