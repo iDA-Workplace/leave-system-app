@@ -609,6 +609,254 @@ function plain(s: string): string {
     .trim()
 }
 
+// ───── 內聯自 ../_shared/calendar.ts ─────
+// 請假自動加入 Outlook 行事曆（2026-12 使用者決定）。
+//
+// 公司信箱不是 Microsoft 365，系統沒辦法直接寫進大家的行事曆，所以跟 HR 以前手動做的一樣：
+// 用 ida@ 寄一封標準的「會議邀請」（iCalendar）給 Taipei@，Outlook 收到就放進行事曆。
+//   · 核准（含 HR 代登記、Slack 上核准）→ 邀請；HR 改了日期時間 → 「已更新」；刪除／撤回／改成 WFH → 「已取消」
+//   · 同一張假單用固定的 UID，更新、取消都對到同一筆
+//   · 顯示為「空閒」、不要求回覆、台北時間
+//   · 標題（使用者決定）：英文名、不寫假別、職務代理人放最後
+//       Brenda take 1 day off (11/30) - Proxy: Joyce Lin
+//       Brenda take 3 days off (12/1-12/3) - Proxy: Joyce Lin
+//       Brenda take 3 hours off (11/30 13:00-16:00) - Proxy: Joyce Lin
+//
+// 寄信：Supabase 擋掉 25、587 埠，所以用 465（一連線就加密）登入公司的寄信伺服器。
+// 設定都在 Edge Function Secrets（SMTP_HOST、SMTP_PORT、SMTP_USER、SMTP_PASS、CALENDAR_TO、CALENDAR_TEST_TO、
+// CALENDAR_MODE）。密碼只在這裡用來登入寄信，不會寫進任何紀錄或錯誤訊息。
+
+const calEnc = new TextEncoder()
+const calDec = new TextDecoder()
+const calB64 = (s: string) => {
+  const bytes = calEnc.encode(s)
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return btoa(bin)
+}
+
+// ---- 行事曆內容 ----
+
+interface CalendarLeave {
+  id: string
+  start_date: string
+  end_date: string
+  start_time: string | null
+  end_time: string | null
+  hours: number | null
+  requester_name: string
+  proxy_name: string | null
+  /** 多日假的上班日天數（扣週末、國定假日） */
+  workdays: number
+}
+
+const CAL_FULL_DAY = 8
+const calMd = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
+const calHm = (t: string) => t.slice(0, 5)
+const calNum = (n: number) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10))
+
+function isAllDay(l: CalendarLeave) {
+  return l.end_date > l.start_date || (l.hours ?? CAL_FULL_DAY) >= CAL_FULL_DAY || !l.start_time || !l.end_time
+}
+
+/** 行事曆標題 */
+function calendarSummary(l: CalendarLeave): string {
+  const proxy = l.proxy_name ? ` - Proxy: ${l.proxy_name}` : ''
+  if (l.end_date > l.start_date) {
+    const n = l.workdays
+    return `${l.requester_name} take ${n} ${n === 1 ? 'day' : 'days'} off (${calMd(l.start_date)}-${calMd(l.end_date)})${proxy}`
+  }
+  if (isAllDay(l)) return `${l.requester_name} take 1 day off (${calMd(l.start_date)})${proxy}`
+  const h = l.hours ?? 0
+  return `${l.requester_name} take ${calNum(h)} ${h === 1 ? 'hour' : 'hours'} off (${calMd(l.start_date)} ${calHm(l.start_time!)}-${calHm(l.end_time!)})${proxy}`
+}
+
+const calYmd = (d: string) => d.replaceAll('-', '')
+function calNextDay(d: string) {
+  const x = new Date(`${d}T00:00:00Z`)
+  x.setUTCDate(x.getUTCDate() + 1)
+  return x.toISOString().slice(0, 10)
+}
+function calStamp(now = new Date()) {
+  return now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+}
+/** iCalendar 的文字要跳脫 \ ; , 與換行 */
+const calEsc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
+
+/** 一行最多 75 bytes，超過要折行（續行開頭一個空白） */
+function calFold(line: string): string {
+  const out: string[] = []
+  let cur = ''
+  let len = 0
+  for (const ch of line) {
+    const n = calEnc.encode(ch).length
+    if (len + n > (out.length ? 74 : 75)) { out.push(cur); cur = ''; len = 0 }
+    cur += ch
+    len += n
+  }
+  out.push(cur)
+  return out.join('\r\n ')
+}
+
+interface IcsInput {
+  method: 'REQUEST' | 'CANCEL'
+  uid: string
+  sequence: number
+  leave: CalendarLeave
+  organizer: string
+  attendee: string
+  now?: Date
+}
+
+function buildIcs(p: IcsInput): string {
+  const l = p.leave
+  const allDay = isAllDay(l)
+  const tz = 'Taipei Standard Time'
+  const when = allDay
+    ? [`DTSTART;VALUE=DATE:${calYmd(l.start_date)}`, `DTEND;VALUE=DATE:${calYmd(calNextDay(l.end_date))}`, 'X-MICROSOFT-CDO-ALLDAYEVENT:TRUE']
+    : [`DTSTART;TZID=${tz}:${calYmd(l.start_date)}T${calHm(l.start_time!).replace(':', '')}00`,
+       `DTEND;TZID=${tz}:${calYmd(l.start_date)}T${calHm(l.end_time!).replace(':', '')}00`]
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'PRODID:-//iDA Workplace//Leave System//EN',
+    'VERSION:2.0',
+    'CALSCALE:GREGORIAN',
+    `METHOD:${p.method}`,
+    'BEGIN:VTIMEZONE',
+    `TZID:${tz}`,
+    'BEGIN:STANDARD',
+    'DTSTART:16010101T000000',
+    'TZOFFSETFROM:+0800',
+    'TZOFFSETTO:+0800',
+    'END:STANDARD',
+    'END:VTIMEZONE',
+    'BEGIN:VEVENT',
+    `UID:${p.uid}`,
+    `SEQUENCE:${p.sequence}`,
+    `DTSTAMP:${calStamp(p.now)}`,
+    ...when,
+    `SUMMARY:${calEsc(calendarSummary(l))}`,
+    `ORGANIZER;CN=iDA Workplace:mailto:${p.organizer}`,
+    `ATTENDEE;CUTYPE=GROUP;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=FALSE:mailto:${p.attendee}`,
+    // 顯示為「空閒」：不會讓大家的行事曆變成忙碌
+    'TRANSP:TRANSPARENT',
+    'X-MICROSOFT-CDO-BUSYSTATUS:FREE',
+    'X-MICROSOFT-CDO-INTENDEDSTATUS:FREE',
+    'X-MICROSOFT-DISALLOW-COUNTER:TRUE',
+    `STATUS:${p.method === 'CANCEL' ? 'CANCELLED' : 'CONFIRMED'}`,
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ]
+  return lines.map(calFold).join('\r\n') + '\r\n'
+}
+
+/** 整封信（純文字＋行事曆邀請） */
+function buildMessage(p: { from: string; fromName: string; to: string; subject: string; text: string; ics: string; method: 'REQUEST' | 'CANCEL'; now?: Date }) {
+  const now = p.now ?? new Date()
+  const boundary = `=_ida_${crypto.randomUUID()}`
+  const wrap = (s: string) => (calB64(s).match(/.{1,76}/g) ?? []).join('\r\n')
+  const domain = p.from.split('@')[1] || 'localhost'
+  return [
+    `From: =?UTF-8?B?${calB64(p.fromName)}?= <${p.from}>`,
+    `To: <${p.to}>`,
+    `Subject: =?UTF-8?B?${calB64(p.subject)}?=`,
+    `Date: ${now.toUTCString().replace('GMT', '+0000')}`,
+    `Message-ID: <${crypto.randomUUID()}@${domain}>`,
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    wrap(p.text),
+    `--${boundary}`,
+    `Content-Type: text/calendar; charset=UTF-8; method=${p.method}`,
+    'Content-Transfer-Encoding: base64',
+    '',
+    wrap(p.ics),
+    `--${boundary}--`,
+    '',
+  ].join('\r\n')
+}
+
+// ---- 寄信（SMTP over TLS，465 埠） ----
+
+interface SmtpConfig { host: string; port: number; user: string; pass: string }
+type CalConn = { read(p: Uint8Array): Promise<number | null>; write(p: Uint8Array): Promise<number>; close(): void }
+
+/** 從環境變數讀寄信設定；少了任何一個就回傳 null（不寄） */
+function smtpConfig(): SmtpConfig | null {
+  const host = Deno.env.get('SMTP_HOST')?.trim()
+  const user = Deno.env.get('SMTP_USER')?.trim()
+  const pass = Deno.env.get('SMTP_PASS')
+  const port = Number(Deno.env.get('SMTP_PORT') || 465)
+  if (!host || !user || !pass) return null
+  return { host, port, user, pass }
+}
+
+/** 連線方式（測試時換成假的寄信伺服器） */
+let smtpConnect: (host: string, port: number) => Promise<CalConn> = (hostname, port) => Deno.connectTls({ hostname, port })
+function setSmtpConnect(fn: typeof smtpConnect) { smtpConnect = fn }
+
+async function sendMail(cfg: SmtpConfig, from: string, to: string, message: string, connect = smtpConnect) {
+  const conn = await calWithTimeout(connect(cfg.host, cfg.port), 15000, '連不上寄信伺服器')
+  let buf = ''
+  const raw = new Uint8Array(4096)
+  async function reply(): Promise<{ code: number; text: string }> {
+    for (;;) {
+      const lines = buf.split('\r\n')
+      // 多行回應：「250-…」接著「250 …」才結束
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (/^\d{3} /.test(lines[i]) || /^\d{3}$/.test(lines[i])) {
+          const text = lines.slice(0, i + 1).join('\n')
+          buf = lines.slice(i + 1).join('\r\n')
+          return { code: Number(lines[i].slice(0, 3)), text }
+        }
+      }
+      const n = await calWithTimeout(conn.read(raw), 20000, '寄信伺服器沒有回應')
+      if (n === null) throw new Error('寄信伺服器中斷連線')
+      buf += calDec.decode(raw.subarray(0, n))
+    }
+  }
+  async function cmd(line: string, expect: number[], label = line.split(' ')[0]) {
+    await conn.write(calEnc.encode(`${line}\r\n`))
+    const r = await reply()
+    if (!expect.includes(r.code)) throw new Error(`寄信伺服器拒絕 ${label}：${r.code} ${r.text.split('\n').pop()?.slice(4, 200)}`)
+    return r
+  }
+  try {
+    const hello = await reply()
+    if (hello.code !== 220) throw new Error(`寄信伺服器沒有準備好：${hello.code}`)
+    const ehlo = await cmd(`EHLO ${from.split('@')[1] || 'localhost'}`, [250])
+    const auth = (ehlo.text.match(/AUTH[ =]([^\n]*)/i)?.[1] ?? '').toUpperCase()
+    if (auth.includes('PLAIN') && !auth.includes('LOGIN')) {
+      await cmd(`AUTH PLAIN ${calB64(`\u0000${cfg.user}\u0000${cfg.pass}`)}`, [235], 'AUTH（帳號或密碼不對？）')
+    } else {
+      await cmd('AUTH LOGIN', [334], 'AUTH')
+      await cmd(calB64(cfg.user), [334], 'AUTH（帳號）')
+      await cmd(calB64(cfg.pass), [235], 'AUTH（帳號或密碼不對？）')
+    }
+    await cmd(`MAIL FROM:<${from}>`, [250], 'MAIL FROM（寄件人）')
+    await cmd(`RCPT TO:<${to}>`, [250, 251], 'RCPT TO（收件人）')
+    await cmd('DATA', [354])
+    // 以「.」開頭的行要多一個「.」（SMTP 的規定）
+    const body = message.split('\r\n').map(l => (l.startsWith('.') ? `.${l}` : l)).join('\r\n')
+    await cmd(`${body}\r\n.`, [250], '信件內容')
+    try { await cmd('QUIT', [221]) } catch { /* 寄出去了，結束時出錯沒關係 */ }
+  } finally {
+    try { conn.close() } catch { /* 已經關了 */ }
+  }
+}
+
+function calWithTimeout<T>(p: Promise<T>, ms: number, msg: string): Promise<T> {
+  let timer: number | undefined
+  return Promise.race([
+    p.finally(() => clearTimeout(timer)),
+    new Promise<T>((_, reject) => { timer = setTimeout(() => reject(new Error(msg)), ms) }),
+  ])
+}
+
 // ───── 內聯自 ../_shared/i18n.ts ─────
 // Slack 訊息的中英文字典。
 //
@@ -1159,6 +1407,9 @@ function weekdayKey(day: number): MsgKey {
 //   milestone_announce          升級之路「恭喜達標」（request_id = 年度 id；body 另帶 text、mention_mode、mention_user_ids）→
 //                               老闆在網站上確認要發才會呼叫：發到活動群組（SLACK_EVENT_CHANNEL）＋App 推播給所有在職同仁。
 //                               只有老闆能發：這裡會用呼叫者的登入身分再確認一次
+// Outlook 行事曆（2026-12）：新增假期公告（核准／HR 修改、刪除）同時寄 Outlook 會議邀請給 Taipei@，
+//   見 _shared/calendar.ts 與 syncCalendar()。CALENDAR_MODE：沒設＝不寄、test＝只寄給 CALENDAR_TEST_TO、live＝寄給 CALENDAR_TO。
+//   ?scope=calendar_test&step=create|update|cancel：寄一封範例邀請給 CALENDAR_TEST_TO（測試寄信設定用）
 //   bulletin_reminders          公告的提醒（request_id 隨便帶）→ 該私訊預覽的私訊、該發的發、過時沒確認的取消。
 //                               排程每分鐘用 ?scope=reminders 呼叫；網站存完提醒也會呼叫一次（馬上私訊預覽）
 //
@@ -1190,6 +1441,7 @@ function weekdayKey(day: number): MsgKey {
 
 
 
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -1216,6 +1468,7 @@ Deno.serve(async (req) => {
     if (scope === 'reminders') return json(await processReminders(adminClient()))
     // 一次性：Minimon 私訊老闆升級之路的編輯方式（migration 20261213_milestone_intro_dm.sql 執行時呼叫）
     if (scope === 'milestone_intro') return json(await milestoneIntro(adminClient()))
+    if (scope === 'calendar_test') return json(await calendarTest(new URL(req.url).searchParams.get('step') || 'create'))
 
     const payload = await req.json()
     const { type, request_id } = payload
@@ -2029,6 +2282,124 @@ export async function announceMilestone(db: ReturnType<typeof adminClient>, year
   return results
 }
 
+// ===== Outlook 行事曆（2026-12 使用者決定） =====
+
+function calendarMode(): 'test' | 'live' | null {
+  const m = (Deno.env.get('CALENDAR_MODE') ?? '').trim().toLowerCase()
+  return m === 'test' || m === 'live' ? m : null
+}
+
+const CAL_SELECT = `id, start_date, end_date, start_time, end_time, hours, status,
+  leave_type:leave_types(is_wfh),
+  requester:users!leave_requests_requester_id_fkey(full_name, english_name),
+  proxy:users!leave_requests_proxy_user_id_fkey(full_name, english_name)`
+
+type CalRow = { id: string; start_date: string; end_date: string; start_time: string | null; end_time: string | null; hours: number | null; status: string
+  leave_type?: { is_wfh?: boolean | null } | null
+  requester?: { full_name: string; english_name?: string | null } | null
+  proxy?: { full_name: string; english_name?: string | null } | null }
+
+function toCalendarLeave(r: CalRow): CalendarLeave {
+  const name = (u?: { full_name: string; english_name?: string | null } | null) => (u ? (u.english_name?.trim() || u.full_name) : null)
+  return {
+    id: r.id, start_date: r.start_date, end_date: r.end_date || r.start_date, start_time: r.start_time, end_time: r.end_time, hours: r.hours,
+    requester_name: name(r.requester) || '?', proxy_name: name(r.proxy),
+    // 多日假的上班日天數：跟群組公告一樣扣週末、國定假日
+    workdays: (r.end_date && r.end_date > r.start_date) ? countWorkdays(r.start_date, r.end_date) : 1,
+  }
+}
+
+async function deliverInvite(method: 'REQUEST' | 'CANCEL', uid: string, sequence: number, leave: CalendarLeave, to: string) {
+  const cfg = smtpConfig()
+  if (!cfg) throw new Error('還沒設定寄信（SMTP_HOST／SMTP_USER／SMTP_PASS）')
+  const from = (Deno.env.get('SMTP_FROM') || cfg.user).trim()
+  const summary = calendarSummary(leave)
+  const ics = buildIcs({ method, uid, sequence, leave, organizer: from, attendee: to })
+  const subject = method === 'CANCEL' ? `Canceled: ${summary}` : (sequence > 0 ? `Updated: ${summary}` : summary)
+  const text = method === 'CANCEL'
+    ? `${summary}\n\nThis leave has been canceled. (iDA Workplace leave system)`
+    : `${summary}\n\n(iDA Workplace leave system — added to your Outlook calendar as free time; no reply needed)`
+  await sendMail(cfg, from, to, buildMessage({ from, fromName: 'iDA Workplace', to, subject, text, ics, method }))
+}
+
+/**
+ * 讓 Outlook 行事曆跟假單一致（跟群組的「新增假期」公告同一個時機）：
+ *   · 核准、不是 WFH、還沒過去 → 寄邀請（mode='create' 才會第一次寄；HR 修改時只更新或取消已經寄過的）
+ *   · 寄過的：內容（日期、時間、標題）變了 → 寄「已更新」；不再核准（刪除、撤回、改成 WFH）→ 寄「已取消」
+ *   · 測試（CALENDAR_MODE=test）與正式（live）分開記錄：換成正式時，測試寄過的不算數
+ */
+export async function syncCalendar(db: ReturnType<typeof adminClient>, requestId: string, mode: 'create' | 'update'): Promise<string> {
+  const calMode = calendarMode()
+  if (!calMode) return 'off'
+  const to = (Deno.env.get(calMode === 'live' ? 'CALENDAR_TO' : 'CALENDAR_TEST_TO') ?? '').trim()
+  if (!to) return `missing ${calMode === 'live' ? 'CALENDAR_TO' : 'CALENDAR_TEST_TO'}`
+
+  const { data } = await db.from('leave_requests').select(CAL_SELECT).eq('id', requestId).maybeSingle()
+  const r = data as unknown as CalRow | null
+  const shown = !!r && r.status === 'approved' && !r.leave_type?.is_wfh
+  const { data: ev } = await db.from('leave_calendar_events').select('uid, sequence, content, cancelled_at')
+    .eq('request_id', requestId).eq('mode', calMode).maybeSingle()
+
+  if (!ev) {
+    if (mode !== 'create' || !shown) return 'not needed'
+    if ((r!.end_date || r!.start_date) < taipeiToday()) return 'past'
+    const uid = `leave-${requestId}@idaworkplace.com.tw`
+    const leave = toCalendarLeave(r!)
+    const { error } = await db.from('leave_calendar_events').insert({ request_id: requestId, mode: calMode, uid, sequence: 0, recipient: to })
+    if (error) return 'already sending'
+    try {
+      await deliverInvite('REQUEST', uid, 0, leave, to)
+    } catch (e) {
+      await db.from('leave_calendar_events').delete().eq('request_id', requestId).eq('mode', calMode)
+      throw e
+    }
+    await db.from('leave_calendar_events').update({ content: calendarSummary(leave), sent_at: new Date().toISOString() })
+      .eq('request_id', requestId).eq('mode', calMode)
+    return 'invited'
+  }
+
+  if (!shown) {
+    if (ev.cancelled_at) return 'already canceled'
+    const seq = ev.sequence + 1
+    // 假單已經刪掉了：用最後一次寄出的標題取消
+    const leave: CalendarLeave = r ? toCalendarLeave(r) : {
+      id: requestId, start_date: taipeiToday(), end_date: taipeiToday(), start_time: null, end_time: null, hours: null,
+      requester_name: ev.content || 'Leave', proxy_name: null, workdays: 1,
+    }
+    await deliverInvite('CANCEL', ev.uid, seq, leave, to)
+    await db.from('leave_calendar_events').update({ sequence: seq, cancelled_at: new Date().toISOString() })
+      .eq('request_id', requestId).eq('mode', calMode)
+    return 'canceled'
+  }
+
+  const leave = toCalendarLeave(r!)
+  const content = calendarSummary(leave)
+  if (content === ev.content && !ev.cancelled_at) return 'unchanged'
+  const seq = ev.sequence + 1
+  await deliverInvite('REQUEST', ev.uid, seq, leave, to)
+  await db.from('leave_calendar_events').update({ sequence: seq, content, cancelled_at: null, sent_at: new Date().toISOString() })
+    .eq('request_id', requestId).eq('mode', calMode)
+  return 'updated'
+}
+
+/** 測試寄信設定：寄一封範例邀請給 CALENDAR_TEST_TO（create → update → cancel 是同一筆） */
+export async function calendarTest(step: string) {
+  const to = (Deno.env.get('CALENDAR_TEST_TO') ?? '').trim()
+  if (!to) return { calendar_test: true, ok: false, error: '還沒設定 CALENDAR_TEST_TO' }
+  if (!smtpConfig()) return { calendar_test: true, ok: false, error: '還沒設定 SMTP_HOST／SMTP_USER／SMTP_PASS' }
+  const day = taipeiToday()
+  const leave: CalendarLeave = step === 'update'
+    ? { id: 'test', start_date: day, end_date: day, start_time: '13:00:00', end_time: '16:00:00', hours: 3, requester_name: 'Test', proxy_name: 'iDA', workdays: 1 }
+    : { id: 'test', start_date: day, end_date: day, start_time: null, end_time: null, hours: 8, requester_name: 'Test', proxy_name: 'iDA', workdays: 1 }
+  const seq = step === 'create' ? 0 : step === 'update' ? 1 : 2
+  try {
+    await deliverInvite(step === 'cancel' ? 'CANCEL' : 'REQUEST', `leave-test-${day}@idaworkplace.com.tw`, seq, leave, to)
+    return { calendar_test: true, ok: true, step, to, summary: calendarSummary(leave) }
+  } catch (e) {
+    return { calendar_test: true, ok: false, step, error: (e as Error).message }
+  }
+}
+
 /** 核准（含 HR 代登記）之後的群組公告：請假 → 新增假期公告；在家工作 → 照舊，只在當天補發。 */
 async function announceApproved(db: ReturnType<typeof adminClient>, leave: LeaveRow): Promise<string> {
   if (leave.leave_type?.is_wfh) return await announceIfToday(leave)
@@ -2051,6 +2422,13 @@ function announcementContent(leave: LeaveRow, lang: Lang) {
  * 不信任呼叫端，一律看資料庫；同一張假單重複呼叫不會重複發（先在 leave_announcements 占位）。
  */
 async function syncAnnouncement(db: ReturnType<typeof adminClient>, requestId: string, mode: 'create' | 'update'): Promise<string> {
+  // Outlook 行事曆跟著同一個時機寄（失敗不影響群組公告）
+  try {
+    const cal = await syncCalendar(db, requestId, mode)
+    if (cal !== 'off') console.log('Outlook 行事曆', requestId, cal)
+  } catch (e) {
+    console.error('Outlook 行事曆寄送失敗', requestId, (e as Error).message)
+  }
   const channel = Deno.env.get('SLACK_LEAVE_CHANNEL')
   if (!channel) return '未設定 SLACK_LEAVE_CHANNEL，略過頻道公告'
 
