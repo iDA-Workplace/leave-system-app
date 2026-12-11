@@ -494,6 +494,7 @@ export const translations = {
     leaveform_err_required: '請填寫所有欄位',
     // 國定假日（2026-11）
     leave_err_all_holiday: '選的日期都是假日（國定假日或週末），不用請假',
+    leave_err_overlap: '這段時間已經有假單了（{range}），不能重複請。請到「假單管理」查看',
     leave_err_before_open: '系統從 {date} 起開放請假，這之前的假請用原本的方式申請',
     holiday_tab: '國定假日',
     holiday_title: '國定假日',
@@ -2258,6 +2259,7 @@ export const translations = {
     leaveform_err_required: 'Please fill in all required fields',
     // National holidays (2026-11)
     leave_err_all_holiday: 'Every selected day is a holiday or weekend — no leave needed',
+    leave_err_overlap: 'You already have leave during this time ({range}), so it can\'t be requested again. Check “Leave Management” for details',
     leave_err_before_open: 'Leave requests in this system start from {date}. For earlier dates, please use the previous process.',
     holiday_tab: 'Holidays',
     holiday_title: 'National holidays',

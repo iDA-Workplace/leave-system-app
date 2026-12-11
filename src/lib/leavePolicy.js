@@ -12,3 +12,13 @@ export const LEAVE_OPEN_FROM = '2027-01-01'
 export function isBeforeLeaveOpen(startDate) {
   return !!startDate && startDate < LEAVE_OPEN_FROM
 }
+
+/**
+ * 資料庫擋下「同一段時間已經有假單」時的訊息（2026-12，leave_requests_no_overlap）。
+ * 資料庫回 'leave_overlap:2027/01/04~2027/01/06'；其他錯誤照原本的訊息顯示。
+ */
+export function leaveErrorMessage(t, message, fallbackKey) {
+  const m = /leave_overlap:([0-9/]+)~([0-9/]+)/.exec(message || '')
+  if (m) return t('leave_err_overlap', { range: m[1] === m[2] ? m[1] : `${m[1]}～${m[2]}` })
+  return t(fallbackKey, { msg: message })
+}

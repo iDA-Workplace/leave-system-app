@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import { LEAVE_OPEN_FROM, isBeforeLeaveOpen } from '../lib/leavePolicy'
+import { LEAVE_OPEN_FROM, isBeforeLeaveOpen, leaveErrorMessage } from '../lib/leavePolicy'
 import { Button, Dialog, Select, Textarea, TextField } from '../components/ui'
 import { useToast } from '../context/ToastContext'
 import {
@@ -227,7 +227,7 @@ function LeaveForm({ userProfile }) {
       .single()
 
     if (error) {
-      showToast(t('leaveform_err_submit', { msg: error.message }), { tone: 'error' })
+      showToast(leaveErrorMessage(t, error.message, 'leaveform_err_submit'), { tone: 'error' })
       setLoading(false)
       return
     }

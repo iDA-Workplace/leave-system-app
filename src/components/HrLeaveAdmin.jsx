@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
-import { LEAVE_OPEN_FROM, isBeforeLeaveOpen } from '../lib/leavePolicy'
+import { LEAVE_OPEN_FROM, isBeforeLeaveOpen, leaveErrorMessage } from '../lib/leavePolicy'
 import { fetchAllRows } from '../lib/fetchAllRows'
 import { Button, Chip, ConfirmDialog, Dialog, EmptyState, Select, Skeleton, Textarea } from './ui'
 import { useToast } from '../context/ToastContext'
@@ -182,7 +182,7 @@ function HrLeaveAdmin({ hrUser }) {
     // RLS 擋下 UPDATE 時 Postgres 不會報錯，只會回 0 列 —— 0 列也算失敗，
     // 否則會出現「顯示已儲存、實際上什麼都沒寫進去」。
     if (error || !data?.length) {
-      showToast(t('hradmin_err_save', { msg: error?.message || t('admin_no_write_permission') }), { tone: 'error' })
+      showToast(error ? leaveErrorMessage(t, error.message, 'hradmin_err_save') : t('hradmin_err_save', { msg: t('admin_no_write_permission') }), { tone: 'error' })
       setSaving(false)
       return
     }

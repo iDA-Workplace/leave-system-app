@@ -14,6 +14,20 @@
  */
 export const RELEASE_DRAFTS = [
   {
+    seed_key: 'release-2026-12-11-leave-duplicates',
+    title: '🛠️ What We Fixed：請假紀錄與重複假單',
+    title_en: '🛠️ What We Fixed: Leave History and Duplicate Requests',
+    body: '',
+    body_en: '',
+    items: [
+      { kind: 'fix', audience: 'employee', zh: '「請假紀錄清單」看得到 2027 年的假了（之前年度只能選今年和前兩年，所以看起來像假單不見了）', en: 'You can now see your 2027 leave in “Leave History” (the year list used to show only this year and the two before, so it looked like your leave was missing)' },
+      { kind: 'fix', audience: 'employee', zh: '在 Minimon 送出假單時跳「錯誤」、再按一次，不會再變成兩張一樣的假單', en: 'If Minimon shows an error when you submit leave and you press Submit again, you no longer end up with two identical requests' },
+      { kind: 'fix', audience: 'employee', zh: 'Minimon 送出表單時比較不會跳「系統錯誤」了', en: 'Minimon forms show “something went wrong” much less often' },
+      { kind: 'new', audience: 'employee', zh: '同一段時間已經有假單（審核中或已核准）時，不能再請一次，系統會提示你去「假單管理」查看', en: 'If you already have leave (pending or approved) for the same time, you can’t request it again. You’ll be pointed to “Leave Management” to check it' },
+      { kind: 'fix', audience: 'admin', zh: '新人用 Minimon 申請開通時按了兩次，不會再重複通知', en: 'If a new hire submits the Minimon sign-up form twice, HR is no longer notified twice' },
+    ],
+  },
+  {
     seed_key: 'release-2026-12-09-pinned-focus',
     title: '✨ What\'s New in the iDA App：置頂公告更顯眼',
     title_en: '✨ What\'s New in the iDA App: Pinned Posts Stand Out',

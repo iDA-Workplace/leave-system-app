@@ -170,6 +170,7 @@ const T = {
     err_end_time_before_start: '結束時間必須晚於開始時間',
     err_no_flow: '您尚未被指定審核流程，請聯繫管理員設定。',
     err_submit_failed: '送出失敗：{msg}',
+    err_leave_overlap: '這段時間已經有假單了（{range}），不能重複請。請到系統的「假單管理」查看',
 
     leave_submitted_text: '假單已送出',
     leave_submitted_heading: ':white_check_mark: *假單已送出*\n{detail}',
@@ -385,6 +386,7 @@ const T = {
     err_end_time_before_start: 'End time must be later than start time',
     err_no_flow: 'No approval flow has been assigned to you. Please contact an administrator.',
     err_submit_failed: 'Submission failed: {msg}',
+    err_leave_overlap: 'You already have leave during this time ({range}). Check “Leave Management” in the portal.',
 
     leave_submitted_text: 'Leave request submitted',
     leave_submitted_heading: ':white_check_mark: *Leave request submitted*\n{detail}',
@@ -538,6 +540,40 @@ async function callSlack(method: string, payload: unknown) {
   const body = await res.json()
   if (!body.ok) console.error(`Slack ${method} 失敗：${body.error}`)
   return body
+}
+
+// ===== Slack 表單只算一次（2026-12） =====
+//
+// Slack 只等 3 秒：系統剛睡醒時回得慢，Slack 會跳「系統錯誤」，但其實已經存好了，同仁再按一次就變兩筆。
+// 同一個表單（view.id）按第二次：第一次存好了 → 直接關掉表單；第一次還在處理 → 等一下（最多約 2 秒）；
+// 第一次失敗了（紀錄被拿掉）→ 照常處理。
+
+async function claimForm(db: SupabaseClient, viewId: string | undefined, kind: string): Promise<'new' | 'done'> {
+  if (!viewId) return 'new'
+  for (let i = 0; i < 10; i++) {
+    const { error } = await db.from('slack_form_submissions').insert({ view_id: viewId, kind })
+    if (!error) return 'new'
+    const { data } = await db.from('slack_form_submissions').select('created_id').eq('view_id', viewId).maybeSingle()
+    if (data?.created_id) return 'done'
+    if (data) await new Promise(r => setTimeout(r, 250))
+  }
+  return 'done'
+}
+async function finishForm(db: SupabaseClient, viewId: string | undefined, createdId: string) {
+  if (!viewId) return
+  await db.from('slack_form_submissions').update({ created_id: createdId }).eq('view_id', viewId)
+  // 順便清掉一天以前的紀錄
+  background((async () => { await db.from('slack_form_submissions').delete().lt('created_at', new Date(Date.now() - 86400000).toISOString()) })())
+}
+async function dropForm(db: SupabaseClient, viewId: string | undefined) {
+  if (viewId) await db.from('slack_form_submissions').delete().eq('view_id', viewId)
+}
+
+/** 資料庫擋下的錯誤 → 給同仁看的字（時間重疊的假單） */
+function leaveErrorText(lang: Lang, message: string): string {
+  const m = /leave_overlap:(\d{4}\/\d{2}\/\d{2})~(\d{4}\/\d{2}\/\d{2})/.exec(message)
+  if (m) return t(lang, 'err_leave_overlap', { range: m[1] === m[2] ? m[1] : `${m[1]}～${m[2]}` })
+  return t(lang, 'err_submit_failed', { msg: message })
 }
 
 /** 用 response_url 覆蓋原本那則訊息（把按鈕換掉，避免重複點）。 */
@@ -1313,6 +1349,8 @@ async function handleHrRegisterSubmit(db: SupabaseClient, me: any, lang: Lang, p
   const deadline = new Date()
   deadline.setDate(deadline.getDate() + ACK_DAYS)
 
+  if (await claimForm(db, p.view?.id, 'hr_register') === 'done') return json({ response_action: 'clear' })
+
   const { data: created, error } = await db.from('leave_requests').insert({
     requester_id: requesterId,
     leave_type_id: leaveTypeId,
@@ -1329,8 +1367,11 @@ async function handleHrRegisterSubmit(db: SupabaseClient, me: any, lang: Lang, p
   }).select('id').single()
 
   if (error) {
-    return json({ response_action: 'errors', errors: { reason: t(lang, 'err_submit_failed', { msg: error.message }) } })
+    await dropForm(db, p.view?.id)
+    const overlap = error.message.includes('leave_overlap')
+    return json({ response_action: 'errors', errors: { [overlap ? 'start_date' : 'reason']: leaveErrorText(lang, error.message) } })
   }
+  await finishForm(db, p.view?.id, created.id)
 
   // 假單已經建立，通知丟背景讓表單立刻關閉（避免 Slack 的 3 秒逾時）。
   // 通知失敗也不該讓登記失敗 —— 假單有沒有建立才是結算的依據。
@@ -1391,6 +1432,8 @@ async function notifyHrRegistered(db: SupabaseClient, leave: LeaveRow, deadline:
 // ===== 進入點 =====
 
 Deno.serve(async (req) => {
+  // 排程每 3 分鐘叫醒一次（2026-12）：保持醒著，Slack 表單才不會因為 3 秒逾時跳「系統錯誤」。什麼都不做
+  if (new URL(req.url).searchParams.get('warmup')) return new Response('ok')
   const rawBody = await req.text()
 
   // 先驗簽章再做任何事。少了這一步，任何知道網址的人都能偽造請求核准假單。
@@ -1820,6 +1863,9 @@ async function handleLeaveSubmit(db: SupabaseClient, me: any, lang: Lang, p: Rec
   // 2026-09 依需求兩邊一起移除：額度用完仍然可以請，超額怎麼處理交給人資
   // 判斷，不是系統該擋的。查餘額時餘額會顯示成負數，使用者看得出來超了多少。
 
+  // 同一個表單按第二次（第一次 Slack 逾時跳錯誤，但其實已經存好了）→ 不再存一筆
+  if (await claimForm(db, p.view?.id, 'leave') === 'done') return json({ response_action: 'clear' })
+
   const { data: created, error } = await db.from('leave_requests').insert({
     requester_id: me.id,
     leave_type_id: leaveTypeId,
@@ -1836,8 +1882,11 @@ async function handleLeaveSubmit(db: SupabaseClient, me: any, lang: Lang, p: Rec
   }).select('id').single()
 
   if (error) {
-    return json({ response_action: 'errors', errors: { reason: t(lang, 'err_submit_failed', { msg: error.message }) } })
+    await dropForm(db, p.view?.id)
+    const overlap = error.message.includes('leave_overlap')
+    return json({ response_action: 'errors', errors: { [overlap ? 'start_date' : 'reason']: leaveErrorText(lang, error.message) } })
   }
+  await finishForm(db, p.view?.id, created.id)
 
   // 假單已經寫進資料庫，剩下的通知使用者不需要等 —— 全部丟到背景，
   // 讓 Slack 立刻收到「關閉表單」的回應，避免 3 秒逾時跳出「連線時遇到
@@ -2318,7 +2367,8 @@ async function handleSuggestionSubmit(db: SupabaseClient, lang: Lang, p: Record<
   const body = (p.view.state.values.body?.v?.value ?? '').trim()
   if (!body) return json({ response_action: 'errors', errors: { body: t(lang, 'sg_err_empty') } })
   // 內容加密（2026-12）：交給 suggestion-box 加密後再存；通知老闆也由它處理
-  const { data, error } = await db.functions.invoke('suggestion-box', { body: { action: 'submit_trusted', body } })
+  // 同一個表單按第二次 → suggestion-box 認得同一個 idem，回同一組代碼、不會多一則
+  const { data, error } = await db.functions.invoke('suggestion-box', { body: { action: 'submit_trusted', body, idem: p.view?.id ?? null } })
   if (error || !data?.ok) return json({ response_action: 'errors', errors: { body: t(lang, 'sg_err_failed') } })
   return json({ response_action: 'update', view: {
     type: 'modal', title: sgTitle(lang, 'sg_modal_title'), close: sgTitle(lang, 'sg_modal_close'),
@@ -3394,14 +3444,19 @@ async function handleOnboardingSubmit(db: SupabaseClient, p: Record<string, any>
     return json({ response_action: 'errors', errors: { full_name: '你的帳號已經開通了 Your account is already set up' } })
   }
 
+  // 同一個表單按第二次：資料已經存了、也通知過 HR，不再重複
+  if (await claimForm(db, p.view?.id, 'onboarding') === 'done') return json({ response_action: 'clear' })
+
   const { error } = await db.from('onboarding_requests').upsert({
     slack_user_id: slackUserId, full_name: fullName, email, job_title: jobTitle, department,
     status: 'pending', submitted_at: new Date().toISOString(), handled_by: null, handled_at: null, user_id: null,
   }, { onConflict: 'slack_user_id' })
   if (error) {
     console.error('存開通申請失敗', error.message)
+    await dropForm(db, p.view?.id)
     return json({ response_action: 'errors', errors: { full_name: '送出失敗，請稍後再試 Something went wrong, please try again' } })
   }
+  await finishForm(db, p.view?.id, slackUserId)
 
   background((async () => {
     await dm(slackUserId, '已收到你的資料 We got your details', [section(
