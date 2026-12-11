@@ -15,8 +15,8 @@
 export const RELEASE_DRAFTS = [
   {
     seed_key: 'release-2026-12-11-leave-duplicates',
-    title: '🛠️ What We Fixed：請假紀錄與重複假單',
-    title_en: '🛠️ What We Fixed: Leave History and Duplicate Requests',
+    title: '🛠️ What We Fixed：請假紀錄、重複假單與一人部門',
+    title_en: '🛠️ What We Fixed: Leave History, Duplicate Requests and One-Person Teams',
     body: '',
     body_en: '',
     items: [
@@ -25,6 +25,8 @@ export const RELEASE_DRAFTS = [
       { kind: 'fix', audience: 'employee', zh: '在 Minimon 送出假單時跳「錯誤」、再按一次，不會再變成兩張一樣的假單', en: 'If Minimon shows an error when you submit leave and you press Submit again, you no longer end up with two identical requests' },
       { kind: 'fix', audience: 'employee', zh: 'Minimon 送出表單時比較不會跳「系統錯誤」了', en: 'Minimon forms show “something went wrong” much less often' },
       { kind: 'new', audience: 'employee', zh: '同一段時間已經有假單（審核中或已核准）時，不能再請一次，系統會提示你去「假單管理」查看', en: 'If you already have leave (pending or approved) for the same time, you can’t request it again. You’ll be pointed to “Leave Management” to check it' },
+      { kind: 'new', audience: 'employee', zh: '一人部門的同仁請假時，職務代理人可以選「N/A」，送出後直接給主管審核', en: 'If you’re a one-person team, you can now choose “N/A” as your proxy. Your request goes straight to your approver' },
+      { kind: 'new', audience: 'admin', zh: '管理後台的員工資料可以勾「沒有職務代理人（一人部門）」，勾了的同仁請假時才會看到 N/A', en: 'In Admin → Employees, you can mark someone as “No proxy (one-person team)”. Only they see the N/A option' },
       { kind: 'fix', audience: 'admin', zh: '新人用 Minimon 申請開通時按了兩次，不會再重複通知', en: 'If a new hire submits the Minimon sign-up form twice, HR is no longer notified twice' },
     ],
   },

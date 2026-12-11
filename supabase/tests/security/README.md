@@ -43,6 +43,8 @@ psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/99_milestones_tests.s
 psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/a0_release_drafts_tests.sql
 # 或者（另開一個資料庫，00 → 10 → b0）：20261216 不能有時間重疊的假單、Slack 表單只算一次、叫醒排程、特休餘額 2027 年以前算 2027 年（23 項）
 psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/b0_leave_overlap_tests.sql
+# 或者（另開一個資料庫，00 → 10 → 40 → 70 → c0）：20261217 一人部門：職務代理人可以選 N/A（9 項）
+psql -d sect -v ON_ERROR_STOP=1 -f supabase/tests/security/c0_no_proxy_tests.sql
 ```
 
 最後會列出每一項 PASS／FAIL；有任何 FAIL 會以錯誤結束。

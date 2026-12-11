@@ -63,6 +63,9 @@ function LeaveForm({ userProfile }) {
   const isMultiDay = form.start_date && form.end_date && form.end_date > form.start_date
   const hours = isMultiDay ? null : calcHours(form.start_time, form.end_time)
   const proxyName = colleagues.find(c => c.id === form.proxy_user_id)?.full_name || ''
+  // 一人部門（管理後台勾「沒有職務代理人」）可以選 N/A：跳過代理人確認，直接到主管審核（2026-12）
+  const PROXY_NA = 'na'
+  const noProxy = !!userProfile?.no_proxy && form.proxy_user_id === PROXY_NA
 
   useEffect(() => {
     fetchLeaveTypes()
@@ -216,7 +219,7 @@ function LeaveForm({ userProfile }) {
         start_time: isMultiDay ? '09:00' : form.start_time,
         end_time: isMultiDay ? '18:00' : form.end_time,
         hours: isMultiDay ? null : hours,
-        proxy_user_id: form.proxy_user_id,
+        proxy_user_id: noProxy ? null : form.proxy_user_id,
         reason: form.reason,
         attachment_path: attachment?.path || null,
         attachment_name: attachment?.name || null,
@@ -268,16 +271,18 @@ function LeaveForm({ userProfile }) {
               <div className="leave-modal__field">
                 <span className="leave-modal__field-label leave-modal__field-label--center">{t('leaveform_flow')}</span>
                 <div className="leave-modal__flow-pills">
-                  {/* 第一關一律是職務代理人（2026-11） */}
-                  <span className="leave-modal__flow-pill-wrap">
-                    <span className="leave-modal__flow-pill">
-                      <span className="leave-modal__flow-avatar">{proxyName ? initials(proxyName) : '?'}</span>
-                      {proxyName ? t('leaveform_flow_proxy_named', { name: proxyName }) : t('leaveform_flow_proxy')}
+                  {/* 第一關一律是職務代理人（2026-11）；一人部門選 N/A 就沒有這一關 */}
+                  {!noProxy && (
+                    <span className="leave-modal__flow-pill-wrap">
+                      <span className="leave-modal__flow-pill">
+                        <span className="leave-modal__flow-avatar">{proxyName ? initials(proxyName) : '?'}</span>
+                        {proxyName ? t('leaveform_flow_proxy_named', { name: proxyName }) : t('leaveform_flow_proxy')}
+                      </span>
                     </span>
-                  </span>
-                  {flowSteps.map((step) => (
+                  )}
+                  {flowSteps.map((step, i) => (
                     <span key={step.step_order} className="leave-modal__flow-pill-wrap">
-                      <span className="leave-modal__flow-arrow">→</span>
+                      {(!noProxy || i > 0) && <span className="leave-modal__flow-arrow">→</span>}
                       <span className="leave-modal__flow-pill">
                         <span className="leave-modal__flow-avatar">{initials(step.approver?.full_name)}</span>
                         {step.approver?.full_name}
@@ -374,12 +379,13 @@ function LeaveForm({ userProfile }) {
             <Select
               label={t('leaveform_proxy')}
               required
-              helper={t('leaveform_proxy_helper')}
+              helper={noProxy ? t(flowSteps.length ? 'leaveform_proxy_na_helper' : 'leaveform_success_no_flow') : t('leaveform_proxy_helper')}
               value={form.proxy_user_id}
               onChange={e => setForm(prev => ({ ...prev, proxy_user_id: e.target.value }))}
             >
               <option value="">{t('leaveform_select_proxy')}</option>
               {colleagues.map(c => <option key={c.id} value={c.id}>{c.full_name}</option>)}
+              {userProfile?.no_proxy && <option value={PROXY_NA}>N/A</option>}
             </Select>
 
             <div className="leave-modal__field">
@@ -471,7 +477,7 @@ function LeaveForm({ userProfile }) {
           <div><strong>{t('field_leave_type')}{t('common_colon')}</strong>{successInfo.typeLabel}</div>
           <div><strong>{t('leaveform_success_datetime')}{t('common_colon')}</strong>{successInfo.dateLabel}</div>
           <div><strong>{t('leaveform_success_hours')}{t('common_colon')}</strong>{successInfo.hoursLabel}</div>
-          <div><strong>{t('leaveform_flow')}{t('common_colon')}</strong>{[t('leaveform_flow_proxy_named', { name: proxyName || '—' }), ...flowSteps.map(s => s.approver?.full_name)].join(' → ')}</div>
+          <div><strong>{t('leaveform_flow')}{t('common_colon')}</strong>{[...(noProxy ? [] : [t('leaveform_flow_proxy_named', { name: proxyName || '—' })]), ...flowSteps.map(s => s.approver?.full_name)].join(' → ') || t('leaveform_success_no_flow')}</div>
         </div>
         {/* 這張假單撞到自己的按摩預約時，提醒他釋出名額（沒撞到就不顯示） */}
         <MassageLeaveReminder leaveId={successInfo.leaveId} />

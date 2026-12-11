@@ -144,6 +144,7 @@ function UserManagement({ isAdmin, isHr, userProfile }) {
       default_flow_id: editing.default_flow_id || null,
       is_admin: editing.is_admin,
       is_finance: editing.is_finance,
+      no_proxy: !!editing.no_proxy,
       department: editing.department || null,
       job_title: editing.job_title || null,
       manager_id: editing.manager_id || null
@@ -270,6 +271,7 @@ function UserManagement({ isAdmin, isHr, userProfile }) {
                     {user.full_name}{user.english_name && ` (${user.english_name})`}
                     {user.is_admin && <> <Chip tone="info">{t('adminusers_badge_admin')}</Chip></>}
                     {user.is_finance && <> <Chip tone="warning">HR</Chip></>}
+                    {user.no_proxy && <> <Chip>{t('adminusers_badge_no_proxy')}</Chip></>}
                     {!user.is_active && <> <Chip tone="error">{t('adminusers_deleted')}</Chip></>}
                   </td>
                   <td>{user.department || '—'}</td>
@@ -391,6 +393,11 @@ function UserManagement({ isAdmin, isHr, userProfile }) {
           <label className="admin-checkbox-label">
             <input type="checkbox" checked={!!editing.is_finance} onChange={e => setEditing(p => ({ ...p, is_finance: e.target.checked }))} />
             {t('adminusers_also_finance')}
+          </label>
+          {/* 一人部門：請假時代理人可以選 N/A，跳過代理人確認（2026-12） */}
+          <label className="admin-checkbox-label">
+            <input type="checkbox" checked={!!editing.no_proxy} onChange={e => setEditing(p => ({ ...p, no_proxy: e.target.checked }))} />
+            {t('adminusers_no_proxy')}
           </label>
         </Dialog>
       )}
