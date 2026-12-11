@@ -22,6 +22,17 @@ values ('00000000-0000-0000-0000-000000000002', 'bbbbbbbb-0000-0000-0000-0000000
        ('00000000-0000-0000-0000-000000000002', 'bbbbbbbb-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', '2027-02-01', '2027-02-03', '09:00', '18:00', '舊的重複', 'pending', 1);
 insert into t.ids select 'DUP', id from public.leave_requests where reason = '舊的重複';
 
+-- 特休餘額的 view（正式資料庫的版本：20260911 年底級距 → 20261118 只給本人／主管／HR 看）
+\i supabase/migrations/20260911_annual_leave_year_end_bracket.sql
+\i supabase/migrations/20261118_balance_privacy.sql
+-- 特休假別＋emp1 的到職日
+-- 用 2022/6/1：2026/12/31 滿 4 年 → 14 天；2027/12/31 滿 5 年 → 15 天
+update public.users set hire_date = '2022-06-01' where id = '00000000-0000-0000-0000-000000000001';
+insert into public.leave_types (id, name, is_annual) values ('bbbbbbbb-0000-0000-0000-0000000000aa', '特休', true) on conflict (id) do update set is_annual = true;
+insert into public.leave_requests (requester_id, leave_type_id, flow_id, start_date, end_date, hours, reason, status, current_step) values
+  ('00000000-0000-0000-0000-000000000001', 'bbbbbbbb-0000-0000-0000-0000000000aa', 'aaaaaaaa-0000-0000-0000-000000000001', '2026-11-02', '2026-11-02', 8, '2026 的特休', 'approved', 1),
+  ('00000000-0000-0000-0000-000000000001', 'bbbbbbbb-0000-0000-0000-0000000000aa', 'aaaaaaaa-0000-0000-0000-000000000001', '2027-03-01', '2027-03-01', 4, '2027 的特休', 'approved', 1);
+
 \i supabase/migrations/20261216_leave_overlap_slack_forms.sql
 \i supabase/migrations/20261216_leave_overlap_slack_forms.sql
 
@@ -114,6 +125,11 @@ select t.ok('B21 叫醒排程：兩支、每 3 分鐘、網址帶 ?warmup=1、�
               and command like '%/functions/v1/smart-action?warmup=1''%' and command like '%Bearer KEY%')
   and exists (select 1 from cron.job where jobname = 'warmup-suggestion-box' and command like '%/functions/v1/suggestion-box?warmup=1''%')
   and exists (select 1 from cron.job where jobname = 'daily-leave-digest' and command like '%clever-responder%'));
+
+select t.ok('B22 特休餘額：2027 年以前看 2027 年（年度 2027、額度看 2027/12/31 年資 15 天、已用只算 2027 的 0.5 天）',
+  (select year = 2027 and entitled_days = 15 and used_days = 0.5 from public.annual_leave_summary where user_id = '00000000-0000-0000-0000-000000000001'),
+  (select row_to_json(s)::text from public.annual_leave_summary s where user_id = '00000000-0000-0000-0000-000000000001'));
+select t.ok('B23 2027 年起就是今年（leave_balance_date 不會比今天早）', public.leave_balance_date() >= current_date and public.leave_balance_date() >= date '2027-01-01');
 
 select n, case when pass then 'PASS' else 'FAIL' end as result, name, detail from t.results where name like 'B%' order by n;
 select count(*) filter (where pass) as passed, count(*) filter (where not pass) as failed from t.results;

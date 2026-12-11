@@ -13,6 +13,8 @@
 --      （只存表單編號的雜湊與加密後的代碼，兩天後刪除；不記任何人的帳號）
 --   4. 排程：每 3 分鐘輕輕叫醒 smart-action（Slack 互動）與 suggestion-box，減少「系統錯誤」
 --      （照抄 daily-leave-digest 排程的呼叫方式與金鑰，網址換掉，帶 ?warmup=1：那兩支收到就直接回 ok，不做任何事）
+--   5. 特休餘額（annual_leave_summary）在 2027 年以前一律算 2027 年：系統 2027/1/1 才開放請假，大家已經在請 2027 年的假
+--      （額度看 2027/12/31 的年資、已用天數算 2027 年的特休假單；「到職滿 6 個月」照舊以今天判斷）。2027 年起跟原本一樣
 --
 -- ⚠️ 順序：先部署新版的 smart-action（slack-interactions）與 suggestion-box，再執行這支。
 -- 用法：Supabase 主控台 → SQL Editor，整份貼上執行。可以重複執行。
@@ -107,7 +109,39 @@ begin
 end $$;
 
 
--- 驗收：三列都要是「是」
+-- 5. 特休餘額在 2027 年以前算 2027 年 -----------------------------------------------------
+create or replace function public.leave_balance_date()
+returns date
+language sql
+stable
+as $$
+  select greatest(current_date, date '2027-01-01')
+$$;
+comment on function public.leave_balance_date() is
+  '假期餘額算哪一天的年度：2027 年以前一律 2027/1/1（系統 2027 年才開放請假），之後是今天。網站與 Slack 也用同一個規則（2026-12）。';
+
+-- 做法跟 20261114 一樣：拿正式資料庫現在的 view 定義，只換掉「今年」的地方，其他一個字都不動；找不到就停下來、什麼都不改
+do $$
+declare
+  def text := pg_get_viewdef('public.annual_leave_summary'::regclass);
+  patched text;
+begin
+  if def like '%leave_balance_date()%' then
+    raise notice '特休餘額已經是 2027 年的版本，跳過。';
+    return;
+  end if;
+  if (length(def) - length(replace(def, 'EXTRACT(year FROM CURRENT_DATE)', ''))) / length('EXTRACT(year FROM CURRENT_DATE)') <> 2
+     or position('date_trunc(''year''::text, (CURRENT_DATE)::timestamp with time zone)' in def) = 0 then
+    raise exception '特休餘額（annual_leave_summary）的寫法跟預期不同，沒有做任何修改。請把這段訊息貼給開發者。';
+  end if;
+  patched := replace(def, 'EXTRACT(year FROM CURRENT_DATE)', 'EXTRACT(year FROM leave_balance_date())');
+  patched := replace(patched, 'date_trunc(''year''::text, (CURRENT_DATE)::timestamp with time zone)',
+                              'date_trunc(''year''::text, (leave_balance_date())::timestamp with time zone)');
+  execute 'create or replace view public.annual_leave_summary as ' || patched;
+end $$;
+
+
+-- 驗收：四列都要是「是」
 select '不能送出時間重疊的假單' as 項目,
        case when exists (select 1 from pg_trigger where tgname = 'leave_requests_no_overlap') then '是' else '否' end as 結果
 union all
@@ -116,4 +150,7 @@ select 'Slack 表單、匿名意見只算一次',
 union all
 select '每 3 分鐘叫醒 Slack 互動與意見箱',
        case when (select count(*) from cron.job where jobname in ('warmup-smart-action', 'warmup-suggestion-box') and schedule = '*/3 * * * *' and active) = 2
-            then '是' else '否' end;
+            then '是' else '否' end
+union all
+select '特休餘額在 2027 年以前算 2027 年',
+       case when pg_get_viewdef('public.annual_leave_summary'::regclass) like '%leave_balance_date()%' then '是' else '否' end;

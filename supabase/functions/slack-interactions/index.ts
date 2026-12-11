@@ -1587,7 +1587,8 @@ async function replyWithBalance(db: SupabaseClient, event: Record<string, any>, 
   }
   const lang = normalizeLang(me.language)
 
-  const year = new Date().getFullYear()
+  // 系統 2027/1/1 才開放請假：2027 年以前一律看 2027 年的餘額（2026-12 使用者決定；資料庫的 leave_balance_date() 同一個規則）
+  const year = Math.max(new Date().getFullYear(), Number(LEAVE_OPEN_FROM.slice(0, 4)))
   const [typesRes, overridesRes, summaryRes, usedRes] = await Promise.all([
     db.from('leave_types').select('id, name, name_en, annual_quota_hours, is_annual').eq('is_active', true).order('name'),
     db.from('user_leave_entitlements').select('leave_type_id, quota_hours')

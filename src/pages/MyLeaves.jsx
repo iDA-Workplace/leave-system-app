@@ -12,7 +12,7 @@ import HrRegisterLeaveDialog from '../components/HrRegisterLeaveDialog'
 import HrLeaveAdmin from '../components/HrLeaveAdmin'
 import './MyLeaves.css'
 import AttachmentLink from '../components/AttachmentLink'
-import { leaveErrorMessage } from '../lib/leavePolicy'
+import { balanceYear, leaveErrorMessage } from '../lib/leavePolicy'
 
 const APPROVER_ROLES = ['supervisor', 'deputy_supervisor', 'boss']
 
@@ -110,7 +110,7 @@ function MyLeaves({ userProfile }) {
 
   async function fetchBalance() {
     setBalanceLoading(true)
-    const year = new Date().getFullYear()
+    const year = balanceYear()
 
     const { data: types } = await supabase.from('leave_types').select('*').eq('is_active', true)
     setLeaveTypes(types || [])

@@ -22,3 +22,11 @@ export function leaveErrorMessage(t, message, fallbackKey) {
   if (m) return t('leave_err_overlap', { range: m[1] === m[2] ? m[1] : `${m[1]}～${m[2]}` })
   return t(fallbackKey, { msg: message })
 }
+
+/**
+ * 假期餘額算哪一年（2026-12 使用者決定）：系統從 2027/1/1 才開放請假，大家在 2026 年底就在請 2027 年的假，
+ * 所以 2027 年以前一律看 2027 年；之後就是今年。資料庫的 annual_leave_summary 也用同一個規則（leave_balance_date()）。
+ */
+export function balanceYear() {
+  return Math.max(new Date().getFullYear(), Number(LEAVE_OPEN_FROM.slice(0, 4)))
+}

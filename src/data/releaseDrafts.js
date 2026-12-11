@@ -21,6 +21,7 @@ export const RELEASE_DRAFTS = [
     body_en: '',
     items: [
       { kind: 'fix', audience: 'employee', zh: '「請假紀錄清單」看得到 2027 年的假了（之前年度只能選今年和前兩年，所以看起來像假單不見了）', en: 'You can now see your 2027 leave in “Leave History” (the year list used to show only this year and the two before, so it looked like your leave was missing)' },
+      { kind: 'fix', audience: 'employee', zh: '「我的假期明細」和 Minimon 查餘額改成顯示 2027 年的額度與已用時數（大家已經在請 2027 年的假）', en: '“My Leave Balance” and the Minimon balance check now show your 2027 allowance and usage, since everyone is already booking 2027 leave' },
       { kind: 'fix', audience: 'employee', zh: '在 Minimon 送出假單時跳「錯誤」、再按一次，不會再變成兩張一樣的假單', en: 'If Minimon shows an error when you submit leave and you press Submit again, you no longer end up with two identical requests' },
       { kind: 'fix', audience: 'employee', zh: 'Minimon 送出表單時比較不會跳「系統錯誤」了', en: 'Minimon forms show “something went wrong” much less often' },
       { kind: 'new', audience: 'employee', zh: '同一段時間已經有假單（審核中或已核准）時，不能再請一次，系統會提示你去「假單管理」查看', en: 'If you already have leave (pending or approved) for the same time, you can’t request it again. You’ll be pointed to “Leave Management” to check it' },
