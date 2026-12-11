@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { countWorkdays } from './holidays'
+import { balanceYear } from './leavePolicy'
 
 // The app has always treated a full leave day as 8 hours (LeaveForm records
 // same-day leave in hours; multi-day leave is counted as workdays x 8), so
@@ -140,7 +141,7 @@ export function leaveRequestHours(leave) {
  * 時數會自動回到可用額度，行為是合理的。
  */
 export async function fetchUsedHours(userId, leaveTypeId) {
-  const year = new Date().getFullYear()
+  const year = balanceYear()
   const { data, error } = await supabase
     .from('leave_requests')
     .select('hours, start_date, end_date')

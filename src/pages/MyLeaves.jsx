@@ -12,6 +12,7 @@ import HrRegisterLeaveDialog from '../components/HrRegisterLeaveDialog'
 import HrLeaveAdmin from '../components/HrLeaveAdmin'
 import './MyLeaves.css'
 import AttachmentLink from '../components/AttachmentLink'
+import { balanceYear, leaveErrorMessage } from '../lib/leavePolicy'
 
 const APPROVER_ROLES = ['supervisor', 'deputy_supervisor', 'boss']
 
@@ -60,7 +61,17 @@ function MyLeaves({ userProfile }) {
 
   // 請假紀錄清單／審核紀錄清單共用的年度/月份篩選＋分頁
   const currentYear = new Date().getFullYear()
-  const [filterYear, setFilterYear] = useState(currentYear)
+  // 年度選項跟著資料走（2026-12 修正：原本固定是今年＋前兩年，大家在 2026 年就開始請 2027 年的假，
+  // 清單卻沒有 2027 可以選，看起來像是假單不見了）。今年、明年一定有，其他照假單上有的年份列出。
+  const dataYears = [
+    ...leaves.map(l => l.start_date),
+    ...approvalHistory.map(a => a.request?.start_date),
+  ].filter(Boolean).map(d => Number(String(d).slice(0, 4)))
+  const yearOptions = [...new Set([currentYear + 1, currentYear, ...dataYears])].sort((a, b) => b - a)
+  // 沒有自己選過年度時：今年有假單就看今年，今年沒有就看最近的未來年度，都沒有就看今年
+  const [pickedYear, setFilterYear] = useState(null)
+  const futureYears = dataYears.filter(y => y > currentYear).sort((a, b) => a - b)
+  const filterYear = pickedYear ?? (dataYears.includes(currentYear) || !futureYears.length ? currentYear : futureYears[0])
   const [filterMonth, setFilterMonth] = useState(0) // 0 = 全部月份
   const [historyPage, setHistoryPage] = useState(1)
   const PAGE_SIZE = 5
@@ -99,7 +110,7 @@ function MyLeaves({ userProfile }) {
 
   async function fetchBalance() {
     setBalanceLoading(true)
-    const year = new Date().getFullYear()
+    const year = balanceYear()
 
     const { data: types } = await supabase.from('leave_types').select('*').eq('is_active', true)
     setLeaveTypes(types || [])
@@ -250,7 +261,7 @@ function MyLeaves({ userProfile }) {
       fetchMyLeaves()
       showToast(t('myleaves_resubmitted'))
     } else {
-      showToast(t('leaveform_err_submit', { msg: error.message }), { tone: 'error' })
+      showToast(leaveErrorMessage(t, error.message, 'leaveform_err_submit'), { tone: 'error' })
     }
   }
 
@@ -390,7 +401,7 @@ function MyLeaves({ userProfile }) {
         {historyTab !== 'all' && (
         <div className="leave-mgmt-filters">
           <Select label={t('common_year')} value={filterYear} onChange={e => setFilterYear(Number(e.target.value))}>
-            {[currentYear, currentYear - 1, currentYear - 2].map(y => <option key={y} value={y}>{t('common_year_option', { y })}</option>)}
+            {yearOptions.map(y => <option key={y} value={y}>{t('common_year_option', { y })}</option>)}
           </Select>
           <Select label={t('common_month')} value={filterMonth} onChange={e => setFilterMonth(Number(e.target.value))}>
             <option value={0}>{t('common_all_months')}</option>

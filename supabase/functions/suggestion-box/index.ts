@@ -118,6 +118,23 @@ function dropExternalMedia(text: string) {
   return text.split('\n').filter(l => !/^!\[\]\((?!sg:)\S+\)$/.test(l.trim())).join('\n')
 }
 
+async function sha256(text: string) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
+  return [...d].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** 第一次 → 占位並回 null；之前送過 → 回那次的匿名代碼（還在處理就等一下，最多約 2 秒） */
+async function claimIdem(db: any, key: string): Promise<string | null> {
+  for (let i = 0; i < 10; i++) {
+    const { error } = await db.from('suggestion_submit_keys').insert({ key_hash: key })
+    if (!error) return null
+    const { data } = await db.from('suggestion_submit_keys').select('code_enc').eq('key_hash', key).maybeSingle()
+    if (data?.code_enc) return await decrypt(data.code_enc)
+    if (data) await new Promise(r => setTimeout(r, 250))
+  }
+  return null
+}
+
 function checkBody(body: unknown): string | null {
   const s = typeof body === 'string' ? dropExternalMedia(body).trim() : ''
   if (!s || s.length > MAX) return null
@@ -169,6 +186,8 @@ async function decryptThread(view: any) {
 
 Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
+  // 排程每 3 分鐘叫醒一次（2026-12）：Slack 送匿名意見時才不會逾時。什麼都不做
+  if (new URL(req.url).searchParams.get('warmup')) return new Response('ok', { headers: CORS })
   try {
     const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
     const p = await req.json().catch(() => ({}))
@@ -187,9 +206,24 @@ Deno.serve(async req => {
         if (!callerIsBackend(req)) return json({ ok: false, code: 'not_allowed' }, 403)
         const body = checkBody(p.body)
         if (!body) return json({ ok: false, code: p.body ? 'too_long' : 'empty' })
+        // Slack 同一個表單按第二次（第一次逾時跳錯誤，但其實已經存好了）→ 回同一組代碼，不會多一則（2026-12）
+        const key = typeof p.idem === 'string' && p.idem ? await sha256(`sg-idem:${p.idem}`) : null
+        if (key) {
+          const prev = await claimIdem(db, key)
+          if (prev) return json({ ok: true, suggestion_code: prev })
+        }
         const { data, error } = await db.rpc('suggestion_submit_trusted', { p_body: await encrypt(body) })
-        if (error) throw new Error(error.message)
-        if (data?.ok) notifyBoss()
+        if (error || !data?.ok) {
+          if (key) await db.from('suggestion_submit_keys').delete().eq('key_hash', key)
+          if (error) throw new Error(error.message)
+          return json(data)
+        }
+        if (key) {
+          await db.from('suggestion_submit_keys').update({ code_enc: await encrypt(data.suggestion_code) }).eq('key_hash', key)
+          // 兩天以前的紀錄清掉（只留日期，不記任何人）
+          await db.from('suggestion_submit_keys').delete().lt('created_on', new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10))
+        }
+        notifyBoss()
         return json(data)
       }
       case 'view': {

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
-import { LEAVE_OPEN_FROM, isBeforeLeaveOpen } from '../lib/leavePolicy'
+import { LEAVE_OPEN_FROM, isBeforeLeaveOpen, leaveErrorMessage } from '../lib/leavePolicy'
 import { Button, Dialog, Select, Textarea } from './ui'
 import { useToast } from '../context/ToastContext'
 import { useLanguage } from '../context/LanguageContext'
@@ -105,7 +105,7 @@ function HrRegisterLeaveDialog({ hrUser, onClose, onDone }) {
       .single()
 
     if (error) {
-      showToast(t('hrreg_err_submit', { msg: error.message }), { tone: 'error' })
+      showToast(leaveErrorMessage(t, error.message, 'hrreg_err_submit'), { tone: 'error' })
       setSaving(false)
       return
     }

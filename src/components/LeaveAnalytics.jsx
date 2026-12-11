@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 import { fetchAllRows } from '../lib/fetchAllRows'
 import { computeLeaveStats, leaveDayParts } from '../lib/leaveStats'
 import { getHolidays } from '../lib/holidays'
+import { balanceYear } from '../lib/leavePolicy'
 import { leaveTypeName, HOURS_PER_DAY } from '../lib/leaveEntitlements'
 import { Button, Card, EmptyState, Select, Skeleton } from './ui'
 import { useLanguage } from '../context/LanguageContext'
@@ -40,7 +41,7 @@ export default function LeaveAnalytics({ startDate, endDate, scope = 'all', sect
       // 一般只算在職同仁；離職同仁專區指定一個人時，不管他是不是已停用
       usersQ = userId ? usersQ.eq('id', userId) : usersQ.eq('is_active', true)
       if (managerId) usersQ = usersQ.eq('manager_id', managerId)
-      const year = new Date().getFullYear()
+      const year = balanceYear()
       const [usersRes, leavesRes, summaryRes, typesRes, overridesRes, annualLeavesRes] = await Promise.all([
         usersQ,
         // 分批讀：整年、全公司的假單很容易超過 1000 筆
@@ -228,7 +229,7 @@ export default function LeaveAnalytics({ startDate, endDate, scope = 'all', sect
       {/* 9 特休使用狀況（今年；跟查詢期間無關） */}
       {show('annual') && <Card>
         <h3 className="stats__card-title">{t('stats_s_annual')}</h3>
-        <p className="stats__card-sub">{t('stats_annual_sub', { y: new Date().getFullYear() })}</p>
+        <p className="stats__card-sub">{t('stats_annual_sub', { y: balanceYear() })}</p>
         <div className="stats__table-wrap">
           <table className="stats__table">
             <thead>
