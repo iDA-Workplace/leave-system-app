@@ -14,6 +14,16 @@
  */
 export const RELEASE_DRAFTS = [
   {
+    seed_key: 'release-2026-12-21-proxy-na',
+    title: '✨ What\'s New in the iDA App：職務代理人可以選 N/A',
+    title_en: '✨ What\'s New in the iDA App: “N/A” for Proxy',
+    body: '',
+    body_en: '',
+    items: [
+      { kind: 'new', audience: 'employee', zh: '請假時職務代理人可以選「N/A」（選單最下面），送出後直接給主管審核，不用等代理人確認', en: 'When you request leave, you can now choose “N/A” as your proxy (at the bottom of the list). Your request goes straight to your approver, with no proxy confirmation' },
+    ],
+  },
+  {
     seed_key: 'release-2026-12-11-leave-duplicates',
     title: '🛠️ What We Fixed：請假紀錄與重複假單',
     title_en: '🛠️ What We Fixed: Leave History and Duplicate Requests',

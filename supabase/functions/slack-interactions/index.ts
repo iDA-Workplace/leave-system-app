@@ -176,6 +176,8 @@ const T = {
     leave_submitted_heading: ':white_check_mark: *假單已送出*\n{detail}',
     leave_submitted_no_flow: '此流程不需簽核，已自動核准。',
     leave_submitted_pending: '已請職務代理人確認，確認後會送給主管審核；結果會在這裡通知您。',
+    leave_submitted_to_approvers: '已送給主管審核，結果會在這裡通知您。',
+    leave_submitted_approved: '不需要審核，已經核准了。',
 
     modal_reject_title: '駁回假單',
     modal_reject_submit: '送出駁回',
@@ -392,6 +394,8 @@ const T = {
     leave_submitted_heading: ':white_check_mark: *Leave request submitted*\n{detail}',
     leave_submitted_no_flow: 'No approval is required for this flow — it was approved automatically.',
     leave_submitted_pending: 'Your proxy has been asked to confirm; after that it goes to the approvers. You’ll be notified here with the result.',
+    leave_submitted_to_approvers: 'It has gone to your approvers. You’ll be notified here with the result.',
+    leave_submitted_approved: 'No approval needed — it’s already approved.',
 
     modal_reject_title: 'Reject Leave Request',
     modal_reject_submit: 'Submit rejection',
@@ -1118,6 +1122,8 @@ function readLeaveModalState(view: Record<string, any>): LeaveModalState {
   }
 }
 
+const PROXY_NA = 'na'
+
 async function buildLeaveModal(
   db: SupabaseClient, requester: { id: string }, lang: Lang, current: LeaveModalState = {},
 ) {
@@ -1197,8 +1203,10 @@ async function buildLeaveModal(
         element: {
           type: 'static_select', action_id: 'v',
           placeholder: { type: 'plain_text', text: t(lang, 'field_proxy_placeholder'), emoji: true },
-          ...(selectedProxy ? { initial_option: opt(selectedProxy.full_name, selectedProxy.id) } : {}),
-          options: colleagues.map(u => opt(u.full_name, u.id)),
+          ...(selectedProxy ? { initial_option: opt(selectedProxy.full_name, selectedProxy.id) }
+            : current.proxyId === PROXY_NA ? { initial_option: opt('N/A', PROXY_NA) } : {}),
+          // 最下面一個 N/A（每個人都可以選，2026-12）：跳過代理人確認，直接到主管審核。Slack 選單上限 100 個
+          options: [...colleagues.slice(0, 99).map(u => opt(u.full_name, u.id)), opt('N/A', PROXY_NA)],
         },
       }]),
       {
@@ -1832,7 +1840,10 @@ async function handleLeaveSubmit(db: SupabaseClient, me: any, lang: Lang, p: Rec
   const endDate = v.end_date?.v?.selected_date
   const startTime = pick('start_time') ?? '09:00'
   const endTime = pick('end_time') ?? '18:00'
-  const proxyId = pick('proxy')
+  const pickedProxy = pick('proxy')
+  // 選 N/A → 沒有代理人
+  const proxyNa = pickedProxy === PROXY_NA
+  const proxyId = proxyNa ? null : pickedProxy
   const reason = v.reason?.v?.value ?? ''
 
   if (endDate < startDate) {
@@ -1856,7 +1867,7 @@ async function handleLeaveSubmit(db: SupabaseClient, me: any, lang: Lang, p: Rec
     return json({ response_action: 'errors', errors: { reason: t(lang, 'err_no_flow') } })
   }
   // 職務代理人必填（2026-11；資料庫也會擋）
-  if (!proxyId) {
+  if (!proxyId && !proxyNa) {
     return json({ response_action: 'errors', errors: { proxy: t(lang, 'err_proxy_required') } })
   }
 
@@ -1896,21 +1907,31 @@ async function handleLeaveSubmit(db: SupabaseClient, me: any, lang: Lang, p: Rec
     const { data: leave } = await db.from('leave_requests').select(LEAVE_SELECT).eq('id', created.id).single()
     const row = leave as unknown as LeaveRow
 
-    // 2026-11 起：一律先請職務代理人確認（代理人同意之後才通知簽核人；流程沒有關卡的人，
-    // 代理人同意就直接核准 —— 見 handleProxyAccept）
-    await notifyProxyRequest(db, row)
+    // 2026-11 起：先請職務代理人確認（代理人同意之後才通知簽核人；流程沒有關卡的人，
+    // 代理人同意就直接核准 —— 見 handleProxyAccept）。
+    // 選 N/A（2026-12）：直接通知簽核人；流程沒有關卡的人資料庫已經直接核准，走「核准後」該做的事
+    if (row.proxy_status === 'pending') {
+      await notifyProxyRequest(db, row)
+    } else if (row.status === 'approved') {
+      await notifyApprovedRecipients(db, row, { includeRequester: false })
+      await notifyChannelIfToday(db, row)
+    } else {
+      await notifyApprovers(db, row)
+    }
 
     if (me.slack_user_id) {
       await dm(me.slack_user_id, t(lang, 'leave_submitted_text'), [
         section(t(lang, 'leave_submitted_heading', { detail: leaveDetailLines(row, lang) })),
-        contextLine(t(lang, 'leave_submitted_pending')),
-        {
+        contextLine(t(lang, row.proxy_status === 'pending' ? 'leave_submitted_pending'
+          : row.status === 'approved' ? 'leave_submitted_approved' : 'leave_submitted_to_approvers')),
+        // 已經核准的（老闆選 N/A）不能撤回，就不放撤回按鈕
+        ...(row.status === 'approved' ? [] : [{
           type: 'actions',
           elements: [{
             type: 'button', text: { type: 'plain_text', text: t(lang, 'btn_withdraw'), emoji: true },
             action_id: 'withdraw_leave', value: created.id,
           }],
-        },
+        }]),
       ])
     }
 
