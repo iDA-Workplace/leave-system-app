@@ -112,7 +112,7 @@ Deno.serve(async (req) => {
     const leave = data as unknown as LeaveRow
 
     switch (type) {
-      // 一人部門選 N/A（2026-12）：沒有代理人確認 → 直接通知簽核人；流程沒有關卡的人（老闆）資料庫已經直接核准 → 走核准後的通知
+      // 代理人選 N/A（2026-12）：沒有代理人確認 → 直接通知簽核人；流程沒有關卡的人（老闆）資料庫已經直接核准 → 走核准後的通知
       case 'new_request': return json(leave.proxy_status === 'pending'
         ? await notifyProxyRequest(leave)
         : leave.status === 'approved' ? await notifyApproved(db, leave)

@@ -694,7 +694,7 @@ function leaveRequestHours(r: { hours: number | null; start_date: string; end_da
 async function resolveUser(db: SupabaseClient, slackUserId: string) {
   const { data } = await db
     .from('users')
-    .select('id, full_name, slack_user_id, default_flow_id, is_active, language, is_finance, is_admin, no_proxy')
+    .select('id, full_name, slack_user_id, default_flow_id, is_active, language, is_finance, is_admin')
     .eq('slack_user_id', slackUserId)
     .maybeSingle()
   if (!data || data.is_active === false) return null
@@ -1125,7 +1125,7 @@ function readLeaveModalState(view: Record<string, any>): LeaveModalState {
 const PROXY_NA = 'na'
 
 async function buildLeaveModal(
-  db: SupabaseClient, requester: { id: string; no_proxy?: boolean | null }, lang: Lang, current: LeaveModalState = {},
+  db: SupabaseClient, requester: { id: string }, lang: Lang, current: LeaveModalState = {},
 ) {
   const [typesRes, colleaguesRes] = await Promise.all([
     db.from('leave_types').select('id, name, name_en, is_annual, is_wfh').eq('is_active', true).order('name'),
@@ -1204,10 +1204,9 @@ async function buildLeaveModal(
           type: 'static_select', action_id: 'v',
           placeholder: { type: 'plain_text', text: t(lang, 'field_proxy_placeholder'), emoji: true },
           ...(selectedProxy ? { initial_option: opt(selectedProxy.full_name, selectedProxy.id) }
-            : requester.no_proxy && current.proxyId === PROXY_NA ? { initial_option: opt('N/A', PROXY_NA) } : {}),
-          // 一人部門（管理後台勾「沒有職務代理人」）最下面多一個 N/A：跳過代理人確認，直接到主管審核（2026-12）
-          options: [...colleagues.slice(0, requester.no_proxy ? 99 : 100).map(u => opt(u.full_name, u.id)),
-            ...(requester.no_proxy ? [opt('N/A', PROXY_NA)] : [])],
+            : current.proxyId === PROXY_NA ? { initial_option: opt('N/A', PROXY_NA) } : {}),
+          // 最下面一個 N/A（每個人都可以選，2026-12）：跳過代理人確認，直接到主管審核。Slack 選單上限 100 個
+          options: [...colleagues.slice(0, 99).map(u => opt(u.full_name, u.id)), opt('N/A', PROXY_NA)],
         },
       }]),
       {
@@ -1842,8 +1841,8 @@ async function handleLeaveSubmit(db: SupabaseClient, me: any, lang: Lang, p: Rec
   const startTime = pick('start_time') ?? '09:00'
   const endTime = pick('end_time') ?? '18:00'
   const pickedProxy = pick('proxy')
-  // 一人部門選 N/A → 沒有代理人（資料庫也會確認這個人真的勾了「沒有職務代理人」）
-  const proxyNa = pickedProxy === PROXY_NA && !!me.no_proxy
+  // 選 N/A → 沒有代理人
+  const proxyNa = pickedProxy === PROXY_NA
   const proxyId = proxyNa ? null : pickedProxy
   const reason = v.reason?.v?.value ?? ''
 
@@ -1910,7 +1909,7 @@ async function handleLeaveSubmit(db: SupabaseClient, me: any, lang: Lang, p: Rec
 
     // 2026-11 起：先請職務代理人確認（代理人同意之後才通知簽核人；流程沒有關卡的人，
     // 代理人同意就直接核准 —— 見 handleProxyAccept）。
-    // 一人部門選 N/A（2026-12）：直接通知簽核人；流程沒有關卡的人資料庫已經直接核准，走「核准後」該做的事
+    // 選 N/A（2026-12）：直接通知簽核人；流程沒有關卡的人資料庫已經直接核准，走「核准後」該做的事
     if (row.proxy_status === 'pending') {
       await notifyProxyRequest(db, row)
     } else if (row.status === 'approved') {

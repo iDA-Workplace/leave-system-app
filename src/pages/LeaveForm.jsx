@@ -63,9 +63,9 @@ function LeaveForm({ userProfile }) {
   const isMultiDay = form.start_date && form.end_date && form.end_date > form.start_date
   const hours = isMultiDay ? null : calcHours(form.start_time, form.end_time)
   const proxyName = colleagues.find(c => c.id === form.proxy_user_id)?.full_name || ''
-  // 一人部門（管理後台勾「沒有職務代理人」）可以選 N/A：跳過代理人確認，直接到主管審核（2026-12）
+  // 代理人可以選 N/A（每個人都可以，2026-12 使用者決定）：跳過代理人確認，直接到主管審核
   const PROXY_NA = 'na'
-  const noProxy = !!userProfile?.no_proxy && form.proxy_user_id === PROXY_NA
+  const noProxy = form.proxy_user_id === PROXY_NA
 
   useEffect(() => {
     fetchLeaveTypes()
@@ -271,7 +271,7 @@ function LeaveForm({ userProfile }) {
               <div className="leave-modal__field">
                 <span className="leave-modal__field-label leave-modal__field-label--center">{t('leaveform_flow')}</span>
                 <div className="leave-modal__flow-pills">
-                  {/* 第一關一律是職務代理人（2026-11）；一人部門選 N/A 就沒有這一關 */}
+                  {/* 第一關是職務代理人（2026-11）；選 N/A 就沒有這一關 */}
                   {!noProxy && (
                     <span className="leave-modal__flow-pill-wrap">
                       <span className="leave-modal__flow-pill">
@@ -385,7 +385,7 @@ function LeaveForm({ userProfile }) {
             >
               <option value="">{t('leaveform_select_proxy')}</option>
               {colleagues.map(c => <option key={c.id} value={c.id}>{c.full_name}</option>)}
-              {userProfile?.no_proxy && <option value={PROXY_NA}>N/A</option>}
+              <option value={PROXY_NA}>N/A</option>
             </Select>
 
             <div className="leave-modal__field">
