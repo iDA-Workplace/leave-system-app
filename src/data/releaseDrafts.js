@@ -14,6 +14,16 @@
  */
 export const RELEASE_DRAFTS = [
   {
+    seed_key: 'release-2026-12-30-weekend-hours',
+    title: '🛠️ What We Fixed：跨週末的請假時數',
+    title_en: '🛠️ What We Fixed: Leave Hours Across Weekends',
+    body: '',
+    body_en: '',
+    items: [
+      { kind: 'fix', audience: 'employee', zh: '「請假紀錄清單」、「審核紀錄清單」和首頁「我的請假紀錄」裡跨週末的假，不會再把週末和國定假日算進時數（只是顯示錯，額度一直都是照上班日扣的）', en: 'Leave that spans a weekend no longer counts weekends and public holidays in its hours in “Leave History”, “Approval History” and on the home page (only the display was wrong; your balance was always counted by working days)' },
+    ],
+  },
+  {
     seed_key: 'release-2026-12-21-proxy-na',
     title: '✨ What\'s New in the iDA App：職務代理人可以選 N/A',
     title_en: '✨ What\'s New in the iDA App: “N/A” for Proxy',

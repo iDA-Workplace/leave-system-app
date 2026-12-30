@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { Button, Card, Chip, ConfirmDialog, Skeleton, Tabs, Textarea } from '../components/ui'
 import { useToast } from '../context/ToastContext'
-import { fetchAnnualLeaveDays, leaveTypeName } from '../lib/leaveEntitlements'
+import { countWorkdays, fetchAnnualLeaveDays, leaveTypeName } from '../lib/leaveEntitlements'
 import { useLanguage } from '../context/LanguageContext'
 import MassageHomeWidget from './benefits/MassageHomeWidget'
 import './Home.css'
@@ -488,7 +488,7 @@ function Home({ userProfile }) {
                       <td><Chip tone="info" style={{ background: (req.leave_type?.color || 'var(--sys-color-primary)') + '22', color: req.leave_type?.color || 'var(--sys-color-primary)' }}>{leaveTypeName(req.leave_type, lang)}</Chip></td>
                       <td>{isMultiDay ? `${req.start_date} ~ ${req.end_date}` : req.start_date}</td>
                       <td>{isMultiDay ? t('common_all_day') : (req.start_time && req.end_time ? `${req.start_time.slice(0, 5)} ~ ${req.end_time.slice(0, 5)}` : '—')}</td>
-                      <td>{req.hours ? t('common_hours', { n: req.hours }) : (isMultiDay ? t('common_days', { n: calendarDayCount(req.start_date, req.end_date) }) : '—')}</td>
+                      <td>{req.hours ? t('common_hours', { n: req.hours }) : (isMultiDay ? t('common_days', { n: countWorkdays(req.start_date, req.end_date) }) : '—')}</td>
                       <td>
                         <div className="dash-status-cell">
                           <Chip tone={tone}>{req.status === 'pending' && req.proxy_status === 'pending' ? t('status_proxy_pending') : t(`status_${req.status}`)}</Chip>
@@ -681,12 +681,6 @@ function Home({ userProfile }) {
       )}
     </div>
   )
-}
-
-function calendarDayCount(startDate, endDate) {
-  const start = new Date(startDate)
-  const end = new Date(endDate)
-  return Math.round((end - start) / 86400000) + 1
 }
 
 export default Home

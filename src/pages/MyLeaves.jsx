@@ -594,16 +594,11 @@ function MyLeaves({ userProfile }) {
   )
 }
 
-function calendarDayCount(startDate, endDate) {
-  const start = new Date(startDate)
-  const end = new Date(endDate)
-  return Math.round((end - start) / 86400000) + 1
-}
-
+// 跨日的假：只算上班日（週末、國定假日不算），跟額度、Slack、統計的算法一樣。
+// 2026-12 修正：原本是「開始日到結束日共幾天 × 8」，跨週末會把週末也算進去。
 function hoursFor(item, t) {
   if (item.hours) return t('common_hours', { n: item.hours })
-  const days = calendarDayCount(item.start_date, item.end_date)
-  return t('common_hours', { n: days * HOURS_PER_DAY })
+  return t('common_hours', { n: countWorkdays(item.start_date, item.end_date) * HOURS_PER_DAY })
 }
 
 function filterByYearMonth(rows, year, month, getDate) {
